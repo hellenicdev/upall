@@ -1,0 +1,217 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  build:
+    name: build ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, goos: linux, goarch: amd64 }
+          - { os: ubuntu-latest, goos: linux, goarch: arm64 }
+          - { os: macos-latest, goos: darwin, goarch: arm64 }
+          - { os: macos-latest, goos: darwin, goarch: amd64 }
+          - { os: windows-latest, goos: windows, goarch: amd64 }
+          - { os: windows-latest, goos: windows, goarch: arm64 }
+    env:
+      GOOS: ${{ matrix.goos }}
+      GOARCH: ${{ matrix.goarch }}
+      CGO_ENABLED: "0"
+      VERSION: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Decide which optional signing steps can run. Secrets are only exposed
+      # to this step and to the signing step that uses them.
+      - name: Detect signing secrets
+        id: signing
+        shell: bash
+        env:
+          WINDOWS_PFX: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          MACOS_P12: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${WINDOWS_PFX:-}" ] && [ -n "${WINDOWS_PFX_PASSWORD:-}" ]; then
+            echo "windows=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "windows=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "${MACOS_P12:-}" ] && [ -n "${MACOS_P12_PASSWORD:-}" ]; then
+            echo "macos=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "macos=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ]; then
+            echo "notarize=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "notarize=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          bin=upall
+          if [ "$GOOS" = "windows" ]; then bin=upall.exe; fi
+          go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "dist/${bin}" ./cmd/upall
+          # Only execute the binary when it matches the runner architecture.
+          if [ "$GOOS" = "$(go env GOHOSTOS)" ] && [ "$GOARCH" = "$(go env GOHOSTARCH)" ]; then
+            "./dist/${bin}" --version
+          fi
+
+      - name: Sign Windows binary (Authenticode)
+        if: runner.os == 'Windows' && steps.signing.outputs.windows == 'true'
+        shell: pwsh
+        env:
+          PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pfx = Join-Path $env:RUNNER_TEMP "signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+
+          $signtool = (Get-Command signtool.exe -ErrorAction SilentlyContinue).Source
+          if (-not $signtool) {
+            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" `
+              -ErrorAction SilentlyContinue |
+              Sort-Object FullName -Descending |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $signtool) { throw "signtool.exe not found on this runner" }
+
+          & $signtool sign /f $pfx /p $env:PFX_PASSWORD /fd SHA256 `
+            /tr http://timestamp.digicert.com /td SHA256 dist\upall.exe
+          & $signtool verify /pa /all dist\upall.exe
+          Remove-Item $pfx -Force
+
+      - name: Sign macOS binary (Developer ID)
+        if: runner.os == 'macOS' && steps.signing.outputs.macos == 'true'
+        shell: bash
+        env:
+          P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p actions build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p actions build.keychain
+          security import "$RUNNER_TEMP/cert.p12" -k build.keychain \
+            -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k actions build.keychain
+          identity=$(security find-identity -v -p codesigning build.keychain \
+            | head -1 | sed -E 's/.*"(.*)"/\1/')
+          codesign --force --timestamp --options runtime --sign "$identity" dist/upall
+          codesign --verify --strict --verbose=2 dist/upall
+          rm -f "$RUNNER_TEMP/cert.p12"
+
+      - name: Notarize macOS binary
+        if: runner.os == 'macOS' && steps.signing.outputs.macos == 'true' && steps.signing.outputs.notarize == 'true'
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ditto -c -k --keepParent dist/upall notarize.zip
+          xcrun notarytool submit notarize.zip \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" \
+            --wait
+          # A bare Mach-O binary cannot be stapled; Gatekeeper fetches the
+          # notarization ticket online on first run.
+
+      - name: Package (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp README.md LICENSE dist/
+          tar -czf "upall_${VERSION}_${GOOS}_${GOARCH}.tar.gz" -C dist upall README.md LICENSE
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Copy-Item README.md, LICENSE dist\
+          Compress-Archive -Path dist\upall.exe, dist\README.md, dist\LICENSE `
+            -DestinationPath "upall_${env:VERSION}_${env:GOOS}_${env:GOARCH}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upall-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: upall_*
+          if-no-files-found: error
+
+  release:
+    name: sign and publish
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create checksums
+        working-directory: artifacts
+        run: |
+          set -euo pipefail
+          rm -f checksums.txt checksums.txt.sigstore.json
+          sha256sum *.tar.gz *.zip > checksums.txt
+          cat checksums.txt
+
+      # GitHub-signed build provenance (Sigstore). Verify with:
+      #   gh attestation verify upall_v0.1.1_linux_amd64.tar.gz --repo hellenicdev/upall
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            artifacts/*.tar.gz
+            artifacts/*.zip
+
+      - uses: sigstore/cosign-installer@v3
+
+      - name: Sign checksums with cosign (keyless)
+        working-directory: artifacts
+        run: |
+          set -euo pipefail
+          cosign sign-blob --yes \
+            --bundle checksums.txt.sigstore.json \
+            checksums.txt
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "${GITHUB_REF_NAME}" artifacts/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --verify-tag \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes

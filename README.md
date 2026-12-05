@@ -23,7 +23,7 @@ Keeping a machine up to date usually means remembering a pile of commands: `wing
 
 ### Prebuilt binaries
 
-Download a binary from the [Releases](https://github.com/hellenicdev/upall/releases) page (when available) and put it on your `PATH`.
+Download the archive for your platform from the [Releases](https://github.com/hellenicdev/upall/releases) page, then put the `upall` binary on your `PATH`. Every release ships with checksums and build provenance — see [Releases & signing](#releases--signing).
 
 ### Build from source (Go 1.22+)
 
@@ -90,6 +90,77 @@ upall --dry-run
 
 # 3) Run for real
 upall
+```
+
+## Releases & signing
+
+Every tagged release is built by GitHub Actions for six targets:
+
+`linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, `windows/amd64`, `windows/arm64`.
+
+Each release includes the archives, a `checksums.txt`, and a Sigstore bundle.
+
+### What is signed, and by whom
+
+There are two separate trust layers, and it helps to know which one you are checking:
+
+| Layer | What it proves | Cost |
+|---|---|---|
+| **Sigstore + GitHub attestations** | The archive was built by this repository's release workflow, from this commit, and has not been altered. | Free |
+| **Authenticode / Apple Developer ID** | Windows SmartScreen and macOS Gatekeeper recognize a verified publisher. | Paid certificates |
+
+Sigstore and attestations are always on. OS-native publisher signing is wired in but only runs when the corresponding repository secrets are configured (see [`.github/workflows/release.yml`](.github/workflows/release.yml)).
+
+> Signed is not the same as harmless. A signature proves *who built it and that it is unmodified*; it does not guarantee the tool cannot break a machine. Antivirus heuristics can still flag any unsigned Go binary.
+
+### Verify a download
+
+Verify the checksum and the build provenance:
+
+```sh
+sha256sum -c checksums.txt
+
+gh attestation verify upall_v0.1.1_linux_amd64.tar.gz \
+  --repo hellenicdev/upall
+```
+
+Verify the Sigstore signature on the checksum file (requires [cosign](https://docs.sigstore.dev/cosign/installation/)):
+
+```sh
+cosign verify-blob \
+  --bundle checksums.txt.sigstore.json \
+  --certificate-identity-regexp '^https://github.com/hellenicdev/upall/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  checksums.txt
+```
+
+On Windows, use `Get-FileHash .\upall_v0.1.1_windows_amd64.zip -Algorithm SHA256` and compare it with `checksums.txt`.
+
+### Enabling publisher signing
+
+Set these repository secrets (**Settings → Secrets and variables → Actions**), then push a new tag:
+
+| Secret | Purpose |
+|---|---|
+| `WINDOWS_CERT_PFX_BASE64` | Base64 of your Authenticode `.pfx` |
+| `WINDOWS_CERT_PASSWORD` | Password for the `.pfx` |
+| `MACOS_CERT_P12_BASE64` | Base64 of your Developer ID Application `.p12` |
+| `MACOS_CERT_PASSWORD` | Password for the `.p12` |
+| `APPLE_ID` | Apple ID used for notarization |
+| `APPLE_TEAM_ID` | Apple Developer team ID |
+| `APPLE_APP_PASSWORD` | App-specific password for notarization |
+
+Generate the base64 values without a trailing newline:
+
+```sh
+# macOS / Linux
+base64 -w0 cert.pfx > cert.pfx.b64
+base64 -w0 cert.p12 > cert.p12.b64
+```
+
+```powershell
+# Windows
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("cert.pfx")) | Set-Content -NoNewline cert.pfx.b64
 ```
 
 ## Supported updaters
@@ -191,7 +262,7 @@ No. You can just run `upall`.
 cmd/upall/           CLI entrypoint
 internal/runner/     command execution helpers
 internal/updaters/   updater definitions (system, packages, language tools)
-.github/workflows/   CI build matrix
+.github/workflows/   CI build matrix and signed release pipeline
 ```
 
 ## Contributing
