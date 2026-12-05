@@ -1,0 +1,69 @@
+package updaters
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/hellenicdev/upall/internal/runner"
+)
+
+func has(name string) bool { return runner.LookPath(name) }
+
+func lookPath(name string) (string, error) { return exec.LookPath(name) }
+
+func isOS(goos ...string) bool {
+	for _, o := range goos {
+		if runtime.GOOS == o {
+			return true
+		}
+	}
+	return false
+}
+
+func home() string {
+	h, _ := os.UserHomeDir()
+	return h
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// All returns the built-in updaters in a sensible order.
+func All() []Updater {
+	var out []Updater
+	out = append(out, systemUpdaters()...)
+	out = append(out, packageManagerUpdaters()...)
+	out = append(out, languageUpdaters()...)
+	out = append(out, toolUpdaters()...)
+	return out
+}
+
+func shellCmd(ctx context.Context, cmd string) (string, error) {
+	return runner.Shell(ctx, cmd)
+}
+
+func runCmd(ctx context.Context, name string, args ...string) (string, error) {
+	return runner.Run(ctx, name, args...)
+}
+
+// expandHome resolves a leading ~.
+func expandHome(p string) string {
+	if p == "~" {
+		return home()
+	}
+	if strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "~\\") {
+		return filepath.Join(home(), p[2:])
+	}
+	return p
+}
