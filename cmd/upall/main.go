@@ -1,0 +1,340 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"runtime"
+	"runtime/debug"
+	"sort"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/hellenicdev/upall/internal/runner"
+	"github.com/hellenicdev/upall/internal/updaters"
+)
+
+var (
+	version = "dev"
+)
+
+func main() {
+	var (
+		listOnly = flag.Bool("list", false, "List detected updaters and exit")
+		dryRun   = flag.Bool("dry-run", false, "Show what would run without executing")
+		only     = flag.String("only", "", "Comma-separated updater names to run (exact match)")
+		exclude  = flag.String("exclude", "", "Comma-separated updater names to skip")
+		timeout  = flag.Duration("timeout", 20*time.Minute, "Per-updater timeout (e.g. 10m, 90s)")
+		verbose  = flag.Bool("verbose", false, "Print command output for successful updaters too")
+		noColor  = flag.Bool("no-color", false, "Disable colored output")
+		parallel = flag.Bool("parallel", false, "Run independent updaters in parallel (experimental)")
+		showVer  = flag.Bool("version", false, "Print version and exit")
+	)
+	flag.Usage = func() {
+		fmt.Fprintf(flag.CommandLine.Output(), "upall - update everything installed on this machine\n\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage:\n  upall [flags]\n\nFlags:\n")
+		flag.PrintDefaults()
+		fmt.Fprintf(flag.CommandLine.Output(), "\nExamples:\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "  upall                 Update everything detected on this machine\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "  upall --dry-run       Show which updaters would run\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "  upall --list          List detected updaters\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "  upall --only brew,npm Run only selected updaters\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "  upall --exclude winget Skip selected updaters\n")
+	}
+	flag.Parse()
+
+	if *showVer {
+		fmt.Printf("upall %s (%s/%s)\n", versionString(), runtime.GOOS, runtime.GOARCH)
+		return
+	}
+
+	color := !*noColor && supportsColor()
+
+	all := updaters.All()
+	selected := filter(all, *only, *exclude)
+
+	detected := make([]updaters.Updater, 0, len(selected))
+	for _, u := range selected {
+		if u.Detect != nil && u.Detect() {
+			detected = append(detected, u)
+		}
+	}
+
+	if *listOnly {
+		printList(selected, color)
+		return
+	}
+
+	if len(detected) == 0 {
+		fmt.Println("No supported updaters detected on this system.")
+		fmt.Println("Run with --list to see what upall knows about.")
+		os.Exit(1)
+	}
+
+	fmt.Printf("%s %s\n", bold(color, "upall"), dim(color, fmt.Sprintf("(%d updaters detected, %s/%s)", len(detected), runtime.GOOS, runtime.GOARCH)))
+	if *dryRun {
+		fmt.Println(dim(color, "Dry run - nothing will be executed."))
+	}
+	fmt.Println()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var results []runner.Result
+	if *parallel {
+		results = runParallel(ctx, detected, *timeout, *dryRun)
+	} else {
+		results = runSequential(ctx, detected, *timeout, *dryRun, color)
+	}
+
+	// Summary
+	fmt.Println()
+	printSummary(results, color, *verbose)
+
+	// Exit code
+	failed := 0
+	for _, r := range results {
+		if r.Err != nil {
+			failed++
+		}
+	}
+	if failed > 0 {
+		os.Exit(1)
+	}
+}
+
+func versionString() string {
+	if version != "dev" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		if v := bi.Main.Version; v != "" && v != "(devel)" {
+			return v
+		}
+	}
+	return version
+}
+
+func runSequential(ctx context.Context, detected []updaters.Updater, timeout time.Duration, dryRun bool, color bool) []runner.Result {
+	results := make([]runner.Result, 0, len(detected))
+	for i, u := range detected {
+		prefix := fmt.Sprintf("[%d/%d]", i+1, len(detected))
+		fmt.Printf("%s %s\n", dim(color, prefix), bold(color, u.Name))
+		fmt.Printf("      %s\n", dim(color, u.Command))
+
+		if dryRun {
+			results = append(results, runner.Result{Name: u.Name, Command: u.Command, Skipped: true})
+			continue
+		}
+
+		res := u.Execute(ctx, timeout)
+		results = append(results, res)
+
+		switch {
+		case res.Err != nil:
+			fmt.Printf("      %s %s\n", red(color, "FAILED"), dim(color, fmt.Sprintf("(%s)", res.Duration.Round(time.Millisecond))))
+			if msg := strings.TrimSpace(res.Output); msg != "" {
+				printIndented(msg, 6)
+			} else {
+				printIndented(res.Err.Error(), 6)
+			}
+		case res.Skipped:
+			fmt.Printf("      %s\n", yellow(color, "skipped"))
+		default:
+			fmt.Printf("      %s %s\n", green(color, "ok"), dim(color, fmt.Sprintf("(%s)", res.Duration.Round(time.Millisecond))))
+		}
+		// Check for cancellation.
+		if ctx.Err() != nil {
+			fmt.Printf("\n%s\n", yellow(color, "Interrupted - stopping remaining updaters."))
+			break
+		}
+	}
+	return results
+}
+
+func runParallel(ctx context.Context, detected []updaters.Updater, timeout time.Duration, dryRun bool) []runner.Result {
+	type item struct {
+		idx int
+		res runner.Result
+	}
+	ch := make(chan item, len(detected))
+	for i, u := range detected {
+		i, u := i, u
+		go func() {
+			if dryRun {
+				ch <- item{idx: i, res: runner.Result{Name: u.Name, Command: u.Command, Skipped: true}}
+				return
+			}
+			ch <- item{idx: i, res: u.Execute(ctx, timeout)}
+		}()
+	}
+	results := make([]runner.Result, len(detected))
+	for range detected {
+		it := <-ch
+		results[it.idx] = it.res
+		fmt.Printf("[%d/%d] %s: %s\n", it.idx+1, len(detected), it.res.Name, it.res.Status())
+	}
+	return results
+}
+
+func filter(all []updaters.Updater, only, exclude string) []updaters.Updater {
+	onlySet := splitSet(only)
+	excludeSet := splitSet(exclude)
+	out := make([]updaters.Updater, 0, len(all))
+	for _, u := range all {
+		name := strings.ToLower(u.Name)
+		if len(onlySet) > 0 {
+			if !onlySet[name] {
+				continue
+			}
+		}
+		if excludeSet[name] {
+			continue
+		}
+		out = append(out, u)
+	}
+	return out
+}
+
+func splitSet(s string) map[string]bool {
+	m := map[string]bool{}
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(strings.ToLower(part))
+		if part != "" {
+			m[part] = true
+		}
+	}
+	return m
+}
+
+func printList(all []updaters.Updater, color bool) {
+	detected := []updaters.Updater{}
+	rest := []updaters.Updater{}
+	for _, u := range all {
+		if u.Detect != nil && u.Detect() {
+			detected = append(detected, u)
+		} else {
+			rest = append(rest, u)
+		}
+	}
+
+	fmt.Printf("%s\n", bold(color, "Detected"))
+	if len(detected) == 0 {
+		fmt.Println("  (none)")
+	} else {
+		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		for _, u := range detected {
+			fmt.Fprintf(tw, "  %s\t%s\n", green(color, u.Name), dim(color, u.Command))
+		}
+		tw.Flush()
+	}
+
+	fmt.Printf("\n%s\n", bold(color, "Available (not detected)"))
+	sort.Slice(rest, func(i, j int) bool { return rest[i].Name < rest[j].Name })
+	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+	for _, u := range rest {
+		fmt.Fprintf(tw, "  %s\t%s\n", dim(color, u.Name), dim(color, u.Command))
+	}
+	tw.Flush()
+}
+
+func printSummary(results []runner.Result, color bool, verbose bool) {
+	var ok, failed, skipped int
+	for _, r := range results {
+		switch {
+		case r.Skipped:
+			skipped++
+		case r.Err != nil:
+			failed++
+		default:
+			ok++
+		}
+	}
+	fmt.Printf("%s  %s  %s  %s\n",
+		bold(color, "Summary:"),
+		green(color, fmt.Sprintf("%d ok", ok)),
+		red(color, fmt.Sprintf("%d failed", failed)),
+		dim(color, fmt.Sprintf("%d skipped", skipped)),
+	)
+
+	if verbose {
+		for _, r := range results {
+			if r.Skipped || r.Err != nil || strings.TrimSpace(r.Output) == "" {
+				continue
+			}
+			fmt.Printf("\n--- %s ---\n%s\n", r.Name, r.Output)
+		}
+	}
+
+	if failed > 0 {
+		fmt.Printf("\n%s\n", bold(color, "Failed updaters:"))
+		for _, r := range results {
+			if r.Err == nil {
+				continue
+			}
+			fmt.Printf("  - %s: %s\n", r.Name, r.Err)
+		}
+	}
+}
+
+func printIndented(s string, spaces int) {
+	pad := strings.Repeat(" ", spaces)
+	lines := strings.Split(s, "\n")
+	max := 40
+	if len(lines) > max {
+		// show head + tail
+		head := lines[:20]
+		tail := lines[len(lines)-15:]
+		for _, l := range head {
+			fmt.Println(pad + l)
+		}
+		fmt.Println(pad + fmt.Sprintf("... (%d lines omitted) ...", len(lines)-35))
+		for _, l := range tail {
+			fmt.Println(pad + l)
+		}
+		return
+	}
+	for _, l := range lines {
+		fmt.Println(pad + l)
+	}
+}
+
+func supportsColor() bool {
+	if os.Getenv("NO_COLOR") != "" {
+		return false
+	}
+	term := os.Getenv("TERM")
+	if term == "dumb" {
+		return false
+	}
+	// On Windows, modern terminals support ANSI; also check for WT_SESSION/ConEmu/ANSICON.
+	if runtime.GOOS == "windows" {
+		if os.Getenv("WT_SESSION") != "" || os.Getenv("ANSICON") != "" || os.Getenv("ConEmuANSI") == "ON" || os.Getenv("TERM_PROGRAM") != "" {
+			return true
+		}
+		// Windows 10+ generally supports VT sequences, but we can't easily probe.
+		// Default to true on windows since Go's cmd output usually goes through VT-capable terminals now.
+		return true
+	}
+	fi, err := os.Stdout.Stat()
+	if err != nil {
+		return false
+	}
+	return (fi.Mode() & os.ModeCharDevice) != 0
+}
+
+func wrap(code, s string, color bool) string {
+	if !color {
+		return s
+	}
+	return "\033[" + code + "m" + s + "\033[0m"
+}
+func bold(color bool, s string) string   { return wrap("1", s, color) }
+func dim(color bool, s string) string    { return wrap("2", s, color) }
+func red(color bool, s string) string    { return wrap("31", s, color) }
+func green(color bool, s string) string  { return wrap("32", s, color) }
+func yellow(color bool, s string) string { return wrap("33", s, color) }

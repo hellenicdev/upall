@@ -1,6 +1,6 @@
-# Binaries
-upall
-upall.exe
+# Binaries (root-level build outputs only; never ignore cmd/upall/)
+/upall
+/upall.exe
 /dist/
 /bin/
 

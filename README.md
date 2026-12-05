@@ -28,8 +28,10 @@ Download a binary from the [Releases](https://github.com/hellenicdev/upall/relea
 ### Build from source (Go 1.22+)
 
 ```sh
-go install github.com/hellenicdev/upall/cmd/upall@latest
+go install github.com/hellenicdev/upall/cmd/upall@v0.1.0
 ```
+
+> Use an explicit release tag. `@latest` can resolve to a commit from before a package existed if the module has stale pseudo-versions.
 
 Or clone and build:
 
@@ -119,6 +121,42 @@ This tool is practical, not magical.
 - **Privileges.** Some system updaters need admin/root permissions. On Unix, `upall` uses `sudo` when not root.
 - **Guardrails.** macOS `softwareupdate` only lists updates (it does not auto-install or reboot). `fwupdmgr` refreshes/lists firmware updates (it does not auto-install). `deno`/`uv` self-update is skipped when they appear to be package-manager-owned.
 - **Scope.** Global package managers/tools only. `upall` does not update project-local dependencies (lockfiles, virtualenvs, `node_modules`, etc.).
+
+## Troubleshooting
+
+### `go install ...@latest` says "does not contain package .../cmd/upall"
+
+You are resolving an older commit. Install an explicit release tag:
+
+```sh
+go install github.com/hellenicdev/upall/cmd/upall@v0.1.0
+```
+
+### `winget` is marked FAILED even though some apps upgraded
+
+`winget upgrade --all` returns a non-zero exit code when **any** package fails. That is a winget behavior, not an `upall` failure. Run `upall --only winget` and read the output, or fix the individual packages:
+
+```powershell
+winget upgrade --id <Package.Id> --force
+```
+
+Common causes: a portable package was modified (`--force`), a download timed out, or the package switched install technology (uninstall, then install the new version).
+
+### `pnpm` says the global bin directory is not in PATH
+
+`upall` prepends pnpm's global bin directory for its own run, so `upall --only pnpm-global` works without changes. If you also run `pnpm update -g` yourself, run `pnpm setup` once and open a new terminal.
+
+### `wsl` is detected but WSL is not installed
+
+The `wsl.exe` in `WindowsApps` is a stub that exists even when WSL is missing. Since v0.1.0, `upall` probes `wsl --status` and skips WSL unless it is actually available.
+
+### Running from the current folder on Windows
+
+PowerShell does not run executables from the current directory by name. Use:
+
+```powershell
+.\upall.exe
+```
 
 ## How it works
 

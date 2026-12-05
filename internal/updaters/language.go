@@ -40,10 +40,18 @@ func languageUpdaters() []Updater {
 			Detect:  func() bool { return has("pnpm") },
 			Command: "pnpm update -g",
 			Run: func(ctx context.Context) (string, error) {
+				// pnpm refuses to update globals unless its global bin directory is
+				// on PATH. Add it for the child process instead of asking the user
+				// to run `pnpm setup`.
+				binDir := pnpmGlobalBin(ctx)
+				env := map[string]string{}
+				if binDir != "" {
+					env["PATH"] = prependPath(binDir)
+				}
 				// pnpm v9+ uses `pnpm update -g`; older versions use `pnpm -g update`.
-				out, err := runCmd(ctx, "pnpm", "update", "-g")
+				out, err := runCmdEnv(ctx, env, "pnpm", "update", "-g")
 				if err != nil && (strings.Contains(out, "Unknown") || strings.Contains(strings.ToLower(out), "unknown option")) {
-					return runCmd(ctx, "pnpm", "-g", "update")
+					return runCmdEnv(ctx, env, "pnpm", "-g", "update")
 				}
 				return out, err
 			},
@@ -251,6 +259,30 @@ func languageUpdaters() []Updater {
 			},
 		},
 	}
+}
+
+func pnpmGlobalBin(ctx context.Context) string {
+	if out, err := runCmd(ctx, "pnpm", "bin", "-g"); err == nil {
+		if dir := firstLine(out); dir != "" {
+			return dir
+		}
+	}
+	if out, err := runCmd(ctx, "pnpm", "config", "get", "global-bin-dir"); err == nil {
+		if dir := firstLine(out); dir != "" && !strings.EqualFold(dir, "undefined") {
+			return dir
+		}
+	}
+	return ""
+}
+
+func firstLine(s string) string {
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			return line
+		}
+	}
+	return ""
 }
 
 func parseDotnetToolList(out string) []string {

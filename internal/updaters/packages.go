@@ -155,8 +155,10 @@ func packageManagerUpdaters() []Updater {
 			},
 		},
 		{
-			Name:    "wsl",
-			Detect:  func() bool { return isOS("windows") && has("wsl") },
+			Name: "wsl",
+			// The wsl.exe in WindowsApps is a stub present even when WSL is not
+			// installed. `wsl --status` succeeds only when WSL is actually available.
+			Detect:  func() bool { return isOS("windows") && has("wsl") && quickOK("wsl", "--status") },
 			Command: "wsl --update",
 			Run: func(ctx context.Context) (string, error) {
 				return runCmd(ctx, "wsl", "--update")

@@ -44,11 +44,16 @@ func LookPath(name string) bool {
 // Run executes a command. On Windows, .cmd/.bat shims (npm, scoop, etc.) are
 // invoked via cmd.exe so they execute reliably.
 func Run(ctx context.Context, name string, args ...string) (string, error) {
+	return RunEnv(ctx, nil, name, args...)
+}
+
+// RunEnv is like Run but adds or overrides environment variables for the child.
+func RunEnv(ctx context.Context, extra map[string]string, name string, args ...string) (string, error) {
 	cmd := command(ctx, name, args...)
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
-	cmd.Env = os.Environ()
+	cmd.Env = mergeEnv(os.Environ(), extra)
 	err := cmd.Run()
 	out := strings.TrimSpace(buf.String())
 	if err != nil {
@@ -58,6 +63,41 @@ func Run(ctx context.Context, name string, args ...string) (string, error) {
 		return out, err
 	}
 	return out, nil
+}
+
+func mergeEnv(base []string, extra map[string]string) []string {
+	if len(extra) == 0 {
+		return base
+	}
+	out := make([]string, 0, len(base)+len(extra))
+	seen := make(map[string]bool, len(extra))
+	for _, kv := range base {
+		eq := strings.IndexByte(kv, '=')
+		if eq < 0 {
+			out = append(out, kv)
+			continue
+		}
+		key := kv[:eq]
+		matched := ""
+		for ek := range extra {
+			if strings.EqualFold(key, ek) {
+				matched = ek
+				break
+			}
+		}
+		if matched != "" {
+			out = append(out, matched+"="+extra[matched])
+			seen[matched] = true
+			continue
+		}
+		out = append(out, kv)
+	}
+	for k, v := range extra {
+		if !seen[k] {
+			out = append(out, k+"="+v)
+		}
+	}
+	return out
 }
 
 func command(ctx context.Context, name string, args ...string) *exec.Cmd {

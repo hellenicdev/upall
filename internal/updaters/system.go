@@ -12,7 +12,7 @@ func systemUpdaters() []Updater {
 		{
 			Name:    "winget",
 			Detect:  func() bool { return isOS("windows") && has("winget") },
-			Command: "winget upgrade --all --silent --accept-package-agreements --accept-source-agreements",
+			Command: "winget upgrade --all --silent --accept-package-agreements --accept-source-agreements --disable-interactivity",
 			Run: func(ctx context.Context) (string, error) {
 				return runCmd(ctx, "winget", "upgrade", "--all", "--silent",
 					"--accept-package-agreements", "--accept-source-agreements",
@@ -193,11 +193,11 @@ func systemUpdaters() []Updater {
 		},
 		{
 			Name:    "softwareupdate",
-			Detect:  func() bool { return isOS("darwin") && has("softwareupdate") && runtime.GOOS == "darwin" },
-			Command: "softwareupdate -i -a (macOS system updates; may require interaction/sudo)",
+			Detect:  func() bool { return isOS("darwin") && has("softwareupdate") },
+			Command: "softwareupdate -l (lists available macOS updates only; does not install)",
 			Run: func(ctx context.Context) (string, error) {
-				// Listing only by default is safer; full install can reboot/prompt.
-				// We attempt install but don't mark as fatal if it needs admin interaction.
+				// List only: installing macOS updates can prompt/reboot, so we never
+				// start them implicitly.
 				out, err := runCmd(ctx, "softwareupdate", "-l")
 				return out, err
 			},

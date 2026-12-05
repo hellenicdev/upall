@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/hellenicdev/upall/internal/runner"
 )
@@ -55,6 +56,26 @@ func shellCmd(ctx context.Context, cmd string) (string, error) {
 
 func runCmd(ctx context.Context, name string, args ...string) (string, error) {
 	return runner.Run(ctx, name, args...)
+}
+
+func runCmdEnv(ctx context.Context, env map[string]string, name string, args ...string) (string, error) {
+	return runner.RunEnv(ctx, env, name, args...)
+}
+
+// quickOK runs a fast probe with a short timeout and reports success.
+func quickOK(name string, args ...string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := runner.Run(ctx, name, args...)
+	return err == nil
+}
+
+// prependPath returns PATH with dir prepended.
+func prependPath(dir string) string {
+	if dir == "" {
+		return os.Getenv("PATH")
+	}
+	return dir + string(os.PathListSeparator) + os.Getenv("PATH")
 }
 
 // expandHome resolves a leading ~.
