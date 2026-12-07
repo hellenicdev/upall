@@ -17,6 +17,7 @@ type Result struct {
 	Output   string
 	Err      error
 	Skipped  bool
+	Warning  string
 	Duration time.Duration
 }
 
@@ -30,6 +31,8 @@ func (r Result) Status() string {
 		return "skip"
 	case r.Err != nil:
 		return "fail"
+	case r.Warning != "":
+		return "warn"
 	default:
 		return "ok"
 	}

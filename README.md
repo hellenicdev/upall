@@ -14,7 +14,8 @@ Keeping a machine up to date usually means remembering a pile of commands: `wing
 
 - **One command** to update detected system package managers and dev tools
 - **Cross-platform**: Windows, macOS, Linux
-- **Safe by default where it matters**: dry-run mode, explicit target selection, and no firmware/OS auto-install surprises
+- **Safe by default**: dry-run mode, explicit target selection, per-updater timeouts, and no firmware/OS auto-install surprises
+- **Friendly output**: clear progress, warnings vs. failures, and actionable hints when something needs manual attention
 - **No daemon, no config required**: it inspects your `PATH` and runs native update commands
 - **Extensible**: add a new updater in `internal/updaters/`
 - **Transparent**: shows the exact command it runs for each updater
@@ -28,10 +29,10 @@ Download the archive for your platform from the [Releases](https://github.com/he
 ### Build from source (Go 1.22+)
 
 ```sh
-go install github.com/hellenicdev/upall/cmd/upall@v0.1.0
+go install github.com/hellenicdev/upall/cmd/upall@v0.1.2
 ```
 
-> Use an explicit release tag. `@latest` can resolve to a commit from before a package existed if the module has stale pseudo-versions.
+> Use an explicit release tag (replace with the latest release). `@latest` can resolve to a stale pseudo-version on this module.
 
 Or clone and build:
 
@@ -75,6 +76,7 @@ upall --only brew,npm-global
 upall --exclude winget
 upall --timeout 30m        # per-updater timeout (default: 20m)
 upall --verbose            # print output from successful updaters too
+upall --strict             # treat warnings as failures (for CI)
 upall --parallel           # run updaters in parallel (experimental)
 upall --version
 ```
@@ -169,15 +171,15 @@ base64 -w0 cert.p12 > cert.p12.b64
 
 | Category | Updaters |
 |---|---|
-| Windows system | `winget`, `choco`, `scoop`, `wsl --update`, Git for Windows |
-| macOS system | Homebrew (`brew`), Mac App Store (`mas`), `softwareupdate -l` (list only) |
+| Windows system | `winget` (incl. unknown versions), `choco`, `scoop`, `wsl --update` (only when WSL is installed), Git for Windows |
+| macOS system | Homebrew (`brew` formulae+casks), Mac App Store (`mas`), `softwareupdate -l` (list only) |
 | Linux system | `apt`, `dnf`, `yum`, `pacman`, `zypper`, `apk`, `snap`, `flatpak`, firmware metadata via `fwupdmgr` (list only) |
 | Cross-platform package/tool managers | Homebrew, `nix-env`, `home-manager`, `asdf`, `mise` |
-| JavaScript / Node | `npm -g`, `pnpm -g`, `yarn global`, `bun`, `deno` (standalone installs) |
-| Python | `pipx`, `uv tool`, `uv self` (standalone installs) |
+| JavaScript / Node | `npm -g`, `pnpm -g`, `yarn global` (classic Yarn), `bun`, `deno` (standalone installs) |
+| Python | `pipx`, `uv tool`, `uv self` (standalone installs), outdated user-site `pip` packages (list only) |
 | Rust | `rustup`, `cargo-install-update` (when installed) |
-| Ruby / .NET / PHP / Go / others | `gem`, `dotnet tool` (global), `composer global`, `juliaup`, `flutter`, `opam`, `conda`, `helm repo update` |
-| Dev tools | `gh` extensions, VS Code extensions, `fisher`, `tldr`, `chezmoi`, Neovim `lazy.nvim` plugins |
+| Ruby / .NET / PHP / others | `gem`, `dotnet tool` (global), `composer global`, `juliaup`, `flutter`, `opam`, `conda`, `helm repo update` |
+| Dev tools | `gh` extensions, VS Code / VS Code Insiders extensions, `fisher`, `tldr`, `chezmoi`, Neovim `lazy.nvim` plugins |
 
 > The exact command for each updater is visible via `upall --list` and `upall --dry-run`.
 

@@ -32,18 +32,20 @@ func main() {
 		verbose  = flag.Bool("verbose", false, "Print command output for successful updaters too")
 		noColor  = flag.Bool("no-color", false, "Disable colored output")
 		parallel = flag.Bool("parallel", false, "Run independent updaters in parallel (experimental)")
+		strict   = flag.Bool("strict", false, "Exit with code 1 on warnings (partial failures/environment issues)")
 		showVer  = flag.Bool("version", false, "Print version and exit")
 	)
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "upall - update everything installed on this machine\n\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "upall - update the tools installed on this machine\n\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "Usage:\n  upall [flags]\n\nFlags:\n")
 		flag.PrintDefaults()
 		fmt.Fprintf(flag.CommandLine.Output(), "\nExamples:\n")
-		fmt.Fprintf(flag.CommandLine.Output(), "  upall                 Update everything detected on this machine\n")
-		fmt.Fprintf(flag.CommandLine.Output(), "  upall --dry-run       Show which updaters would run\n")
-		fmt.Fprintf(flag.CommandLine.Output(), "  upall --list          List detected updaters\n")
-		fmt.Fprintf(flag.CommandLine.Output(), "  upall --only brew,npm Run only selected updaters\n")
-		fmt.Fprintf(flag.CommandLine.Output(), "  upall --exclude winget Skip selected updaters\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "  upall                     Update everything detected on this machine\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "  upall --dry-run           Preview the exact commands (no changes)\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "  upall --list              Show what upall can detect\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "  upall --only winget,scoop Run only selected updaters\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "  upall --exclude winget    Skip selected updaters\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "  upall --strict            Treat warnings as failures\n")
 	}
 	flag.Parse()
 
@@ -70,9 +72,10 @@ func main() {
 	}
 
 	if len(detected) == 0 {
-		fmt.Println("No supported updaters detected on this system.")
-		fmt.Println("Run with --list to see what upall knows about.")
-		os.Exit(1)
+		fmt.Println("No supported updaters detected for this selection.")
+		fmt.Println("Run `upall --list` to see what upall knows about.")
+		fmt.Println("Tip: use --only/--exclude to adjust the selection.")
+		return
 	}
 
 	fmt.Printf("%s %s\n", bold(color, "upall"), dim(color, fmt.Sprintf("(%d updaters detected, %s/%s)", len(detected), runtime.GOOS, runtime.GOARCH)))
@@ -88,7 +91,7 @@ func main() {
 	if *parallel {
 		results = runParallel(ctx, detected, *timeout, *dryRun)
 	} else {
-		results = runSequential(ctx, detected, *timeout, *dryRun, color)
+		results = runSequential(ctx, detected, *timeout, *dryRun, *verbose, color)
 	}
 
 	// Summary
@@ -97,7 +100,15 @@ func main() {
 
 	// Exit code
 	failed := 0
+	warned := 0
 	for _, r := range results {
+		if r.Warning != "" {
+			warned++
+			if *strict {
+				failed++
+			}
+			continue
+		}
 		if r.Err != nil {
 			failed++
 		}
@@ -105,6 +116,7 @@ func main() {
 	if failed > 0 {
 		os.Exit(1)
 	}
+	_ = warned
 }
 
 func versionString() string {
@@ -119,7 +131,7 @@ func versionString() string {
 	return version
 }
 
-func runSequential(ctx context.Context, detected []updaters.Updater, timeout time.Duration, dryRun bool, color bool) []runner.Result {
+func runSequential(ctx context.Context, detected []updaters.Updater, timeout time.Duration, dryRun bool, verbose bool, color bool) []runner.Result {
 	results := make([]runner.Result, 0, len(detected))
 	for i, u := range detected {
 		prefix := fmt.Sprintf("[%d/%d]", i+1, len(detected))
@@ -135,6 +147,12 @@ func runSequential(ctx context.Context, detected []updaters.Updater, timeout tim
 		results = append(results, res)
 
 		switch {
+		case res.Warning != "":
+			fmt.Printf("      %s %s\n", yellow(color, "WARN"), dim(color, fmt.Sprintf("(%s)", res.Duration.Round(time.Millisecond))))
+			fmt.Printf("      %s\n", yellow(color, res.Warning))
+			if verbose && strings.TrimSpace(res.Output) != "" {
+				printIndented(res.Output, 6)
+			}
 		case res.Err != nil:
 			fmt.Printf("      %s %s\n", red(color, "FAILED"), dim(color, fmt.Sprintf("(%s)", res.Duration.Round(time.Millisecond))))
 			if msg := strings.TrimSpace(res.Output); msg != "" {
@@ -228,7 +246,15 @@ func printList(all []updaters.Updater, color bool) {
 	} else {
 		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 		for _, u := range detected {
-			fmt.Fprintf(tw, "  %s\t%s\n", green(color, u.Name), dim(color, u.Command))
+			desc := u.Description
+			if desc == "" {
+				desc = u.Command
+			}
+			risk := ""
+			if u.Risk != "" {
+				risk = "  " + yellow(color, "["+u.Risk+"]")
+			}
+			fmt.Fprintf(tw, "  %s\t%s%s\n", green(color, u.Name), dim(color, desc), risk)
 		}
 		tw.Flush()
 	}
@@ -237,43 +263,63 @@ func printList(all []updaters.Updater, color bool) {
 	sort.Slice(rest, func(i, j int) bool { return rest[i].Name < rest[j].Name })
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 	for _, u := range rest {
-		fmt.Fprintf(tw, "  %s\t%s\n", dim(color, u.Name), dim(color, u.Command))
+		desc := u.Description
+		if desc == "" {
+			desc = u.Command
+		}
+		fmt.Fprintf(tw, "  %s\t%s\n", dim(color, u.Name), dim(color, desc))
 	}
 	tw.Flush()
+
+	fmt.Println()
+	fmt.Println(dim(color, "Tip: use --dry-run to preview commands, or --only name1,name2 to run a subset."))
 }
 
 func printSummary(results []runner.Result, color bool, verbose bool) {
-	var ok, failed, skipped int
+	var okCount, failed, skipped, warned int
 	for _, r := range results {
 		switch {
 		case r.Skipped:
 			skipped++
+		case r.Warning != "":
+			warned++
 		case r.Err != nil:
 			failed++
 		default:
-			ok++
+			okCount++
 		}
 	}
-	fmt.Printf("%s  %s  %s  %s\n",
+	fmt.Printf("%s  %s  %s  %s  %s\n",
 		bold(color, "Summary:"),
-		green(color, fmt.Sprintf("%d ok", ok)),
+		green(color, fmt.Sprintf("%d ok", okCount)),
+		yellow(color, fmt.Sprintf("%d warnings", warned)),
 		red(color, fmt.Sprintf("%d failed", failed)),
 		dim(color, fmt.Sprintf("%d skipped", skipped)),
 	)
 
 	if verbose {
 		for _, r := range results {
-			if r.Skipped || r.Err != nil || strings.TrimSpace(r.Output) == "" {
+			if r.Skipped || r.Err != nil || r.Warning != "" || strings.TrimSpace(r.Output) == "" {
 				continue
 			}
 			fmt.Printf("\n--- %s ---\n%s\n", r.Name, r.Output)
 		}
 	}
 
+	if warned > 0 {
+		fmt.Printf("\n%s\n", bold(color, "Warnings:"))
+		for _, r := range results {
+			if r.Warning == "" {
+				continue
+			}
+			fmt.Printf("  - %s: %s\n", r.Name, r.Warning)
+		}
+	}
+
 	if failed > 0 {
 		fmt.Printf("\n%s\n", bold(color, "Failed updaters:"))
 		for _, r := range results {
-			if r.Err == nil {
+			if r.Err == nil || r.Warning != "" {
 				continue
 			}
 			fmt.Printf("  - %s: %s\n", r.Name, r.Err)

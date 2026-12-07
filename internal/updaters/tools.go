@@ -12,34 +12,28 @@ import (
 func toolUpdaters() []Updater {
 	return []Updater{
 		{
-			Name:    "uv",
-			Detect:  func() bool { return has("uv") && uvIsStandalone() },
-			Command: "uv self update",
+			Name:        "uv",
+			Description: "uv (standalone installs only)",
+			Detect:      func() bool { return has("uv") && uvIsStandalone() },
+			Command:     "uv self update",
 			Run: func(ctx context.Context) (string, error) {
 				return runCmd(ctx, "uv", "self", "update")
 			},
 		},
 		{
-			Name:    "pipx-self",
-			Detect:  func() bool { return has("pipx") && pipxHasSelfUpdate() },
-			Command: "pipx ensurepath (pipx self-managed installs vary; skipped if not applicable)",
-			Run: func(ctx context.Context) (string, error) {
-				// Most pipx installs are managed by the OS/package manager.
-				return "pipx is managed by its installer/package manager; use pipx upgrade-all for packages", nil
-			},
-		},
-		{
-			Name:    "fisher",
-			Detect:  func() bool { return has("fish") && has("fisher") },
-			Command: "fisher update",
+			Name:        "fisher",
+			Description: "Fish shell plugins (fisher)",
+			Detect:      func() bool { return has("fish") && has("fisher") },
+			Command:     "fisher update",
 			Run: func(ctx context.Context) (string, error) {
 				return runCmd(ctx, "fish", "-c", "fisher update")
 			},
 		},
 		{
-			Name:    "tldr",
-			Detect:  func() bool { return has("tldr") },
-			Command: "tldr --update",
+			Name:        "tldr",
+			Description: "tldr pages cache",
+			Detect:      func() bool { return has("tldr") },
+			Command:     "tldr --update",
 			Run: func(ctx context.Context) (string, error) {
 				// Different tldr clients use different flags.
 				out, err := runCmd(ctx, "tldr", "--update")
@@ -54,15 +48,17 @@ func toolUpdaters() []Updater {
 			},
 		},
 		{
-			Name:    "chezmoi",
-			Detect:  func() bool { return has("chezmoi") },
-			Command: "chezmoi update",
+			Name:        "chezmoi",
+			Description: "chezmoi dotfiles/source state",
+			Detect:      func() bool { return has("chezmoi") },
+			Command:     "chezmoi update",
 			Run: func(ctx context.Context) (string, error) {
 				return runCmd(ctx, "chezmoi", "update")
 			},
 		},
 		{
-			Name: "nvim-lazy",
+			Name:        "nvim-lazy",
+			Description: "Neovim plugins (lazy.nvim)",
 			Detect: func() bool {
 				if !has("nvim") {
 					return false
@@ -80,9 +76,10 @@ func toolUpdaters() []Updater {
 			},
 		},
 		{
-			Name:    "git-for-windows",
-			Detect:  func() bool { return runtime.GOOS == "windows" && has("git") && has("git-update-git-for-windows") },
-			Command: "git update-git-for-windows -y",
+			Name:        "git-for-windows",
+			Description: "Git for Windows",
+			Detect:      func() bool { return runtime.GOOS == "windows" && has("git") && has("git-update-git-for-windows") },
+			Command:     "git update-git-for-windows -y",
 			Run: func(ctx context.Context) (string, error) {
 				return runCmd(ctx, "git", "update-git-for-windows", "-y")
 			},

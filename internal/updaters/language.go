@@ -2,6 +2,7 @@ package updaters
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -11,43 +12,40 @@ import (
 func languageUpdaters() []Updater {
 	return []Updater{
 		{
-			Name:    "rustup",
-			Detect:  func() bool { return has("rustup") },
-			Command: "rustup update",
+			Name:        "rustup",
+			Description: "Rust toolchains (rustup)",
+			Detect:      func() bool { return has("rustup") },
+			Command:     "rustup update",
 			Run: func(ctx context.Context) (string, error) {
 				return runCmd(ctx, "rustup", "update")
 			},
 		},
 		{
-			Name:    "cargo-install-update",
-			Detect:  func() bool { return has("cargo") && has("cargo-install-update") },
-			Command: "cargo install-update -a",
+			Name:        "cargo-install-update",
+			Description: "Cargo-installed binaries (cargo-install-update)",
+			Detect:      func() bool { return has("cargo") && has("cargo-install-update") },
+			Command:     "cargo install-update -a",
 			Run: func(ctx context.Context) (string, error) {
 				// `cargo install-update -a` updates all cargo-installed binaries.
 				return runCmd(ctx, "cargo", "install-update", "-a")
 			},
 		},
 		{
-			Name:    "npm-global",
-			Detect:  func() bool { return has("npm") },
-			Command: "npm update -g",
+			Name:        "npm-global",
+			Description: "Global npm packages",
+			Detect:      func() bool { return has("npm") },
+			Command:     "npm update -g",
 			Run: func(ctx context.Context) (string, error) {
 				return runCmd(ctx, "npm", "update", "-g")
 			},
 		},
 		{
-			Name:    "pnpm-global",
-			Detect:  func() bool { return has("pnpm") },
-			Command: "pnpm update -g",
+			Name:        "pnpm-global",
+			Description: "Global pnpm packages",
+			Detect:      func() bool { return has("pnpm") },
+			Command:     "pnpm update -g",
 			Run: func(ctx context.Context) (string, error) {
-				// pnpm refuses to update globals unless its global bin directory is
-				// on PATH. Add it for the child process instead of asking the user
-				// to run `pnpm setup`.
-				binDir := pnpmGlobalBin(ctx)
-				env := map[string]string{}
-				if binDir != "" {
-					env["PATH"] = prependPath(binDir)
-				}
+				env := pnpmEnv(ctx)
 				// pnpm v9+ uses `pnpm update -g`; older versions use `pnpm -g update`.
 				out, err := runCmdEnv(ctx, env, "pnpm", "update", "-g")
 				if err != nil && (strings.Contains(out, "Unknown") || strings.Contains(strings.ToLower(out), "unknown option")) {
@@ -57,37 +55,65 @@ func languageUpdaters() []Updater {
 			},
 		},
 		{
-			Name:    "yarn-global",
-			Detect:  func() bool { return has("yarn") },
-			Command: "yarn global upgrade",
+			Name:        "yarn-global",
+			Description: "Global Yarn packages (classic Yarn)",
+			Detect:      func() bool { return has("yarn") && yarnIsClassic() },
+			Command:     "yarn global upgrade",
 			Run: func(ctx context.Context) (string, error) {
-				// Yarn berry (v2+) doesn't have `global upgrade` the same way; try and report.
 				out, err := runCmd(ctx, "yarn", "global", "upgrade")
 				return out, err
 			},
 		},
 		{
-			Name:    "bun",
-			Detect:  func() bool { return has("bun") },
-			Command: "bun upgrade",
+			Name:        "bun",
+			Description: "Bun runtime",
+			Detect:      func() bool { return has("bun") },
+			Command:     "bun upgrade",
 			Run: func(ctx context.Context) (string, error) {
 				return runCmd(ctx, "bun", "upgrade")
 			},
 		},
 		{
-			Name:    "pipx",
-			Detect:  func() bool { return has("pipx") },
-			Command: "pipx upgrade-all",
+			Name:        "pipx",
+			Description: "pipx-installed Python apps",
+			Detect:      func() bool { return has("pipx") },
+			Command:     "pipx upgrade-all",
 			Run: func(ctx context.Context) (string, error) {
 				return runCmd(ctx, "pipx", "upgrade-all")
 			},
 		},
 		{
-			Name:    "uv-tool",
-			Detect:  func() bool { return has("uv") },
-			Command: "uv tool upgrade --all",
+			Name:        "uv-tool",
+			Description: "uv-installed Python tools",
+			Detect:      func() bool { return has("uv") },
+			Command:     "uv tool upgrade --all",
 			Run: func(ctx context.Context) (string, error) {
 				return runCmd(ctx, "uv", "tool", "upgrade", "--all")
+			},
+		},
+		{
+			Name:        "pip3-user",
+			Description: "Outdated user-site Python packages (lists only; no auto-upgrade)",
+			Risk:        "manual",
+			Detect:      func() bool { return has("python") || has("python3") },
+			Command:     "python -m pip list --user --outdated",
+			Run: func(ctx context.Context) (string, error) {
+				name := "python"
+				if !has("python") && has("python3") {
+					name = "python3"
+				}
+				out, err := runCmd(ctx, name, "-m", "pip", "list", "--user", "--outdated", "--format=columns")
+				if err != nil {
+					// Some environments have no user-site packages or pip unavailable.
+					if strings.Contains(strings.ToLower(out+err.Error()), "no module named pip") {
+						return "pip is not installed for this Python interpreter", nil
+					}
+					return out, err
+				}
+				if strings.TrimSpace(out) == "" || !strings.Contains(out, "\n") {
+					return "No outdated user-site pip packages.", nil
+				}
+				return out + "\n\n(list only; upgrade individual packages manually with: python -m pip install --user --upgrade <pkg>)", nil
 			},
 		},
 		{
@@ -104,9 +130,10 @@ func languageUpdaters() []Updater {
 			},
 		},
 		{
-			Name:    "gem",
-			Detect:  func() bool { return has("gem") },
-			Command: "gem update --system && gem update",
+			Name:        "gem",
+			Description: "RubyGems and installed gems",
+			Detect:      func() bool { return has("gem") },
+			Command:     "gem update --system && gem update",
 			Run: func(ctx context.Context) (string, error) {
 				// gem update --system may need privileges on system rubies; keep going on failure.
 				var combined string
@@ -135,9 +162,10 @@ func languageUpdaters() []Updater {
 			},
 		},
 		{
-			Name:    "dotnet-tool",
-			Detect:  func() bool { return has("dotnet") },
-			Command: "dotnet tool list -g (then update each)",
+			Name:        "dotnet-tool",
+			Description: "Global .NET tools",
+			Detect:      func() bool { return has("dotnet") },
+			Command:     "dotnet tool list -g (then update each)",
 			Run: func(ctx context.Context) (string, error) {
 				listOut, err := runCmd(ctx, "dotnet", "tool", "list", "-g")
 				if err != nil {
@@ -163,25 +191,28 @@ func languageUpdaters() []Updater {
 			},
 		},
 		{
-			Name:    "gh-extensions",
-			Detect:  func() bool { return has("gh") },
-			Command: "gh extension upgrade --all",
+			Name:        "gh-extensions",
+			Description: "GitHub CLI extensions",
+			Detect:      func() bool { return has("gh") },
+			Command:     "gh extension upgrade --all",
 			Run: func(ctx context.Context) (string, error) {
 				return runCmd(ctx, "gh", "extension", "upgrade", "--all")
 			},
 		},
 		{
-			Name:    "deno",
-			Detect:  func() bool { return has("deno") && denoIsStandalone() },
-			Command: "deno upgrade",
+			Name:        "deno",
+			Description: "Deno runtime (standalone installs only)",
+			Detect:      func() bool { return has("deno") && denoIsStandalone() },
+			Command:     "deno upgrade",
 			Run: func(ctx context.Context) (string, error) {
 				return runCmd(ctx, "deno", "upgrade")
 			},
 		},
 		{
-			Name:    "composer-global",
-			Detect:  func() bool { return has("composer") },
-			Command: "composer global update",
+			Name:        "composer-global",
+			Description: "Global Composer packages",
+			Detect:      func() bool { return has("composer") },
+			Command:     "composer global update",
 			Run: func(ctx context.Context) (string, error) {
 				return runCmd(ctx, "composer", "global", "update")
 			},
@@ -275,6 +306,26 @@ func pnpmGlobalBin(ctx context.Context) string {
 	return ""
 }
 
+// pnpmEnv builds the environment for pnpm global operations. Newer pnpm
+// versions require PNPM_HOME to be set and present on PATH.
+func pnpmEnv(ctx context.Context) map[string]string {
+	env := map[string]string{}
+	binDir := pnpmGlobalBin(ctx)
+	if binDir == "" {
+		// Fall back to the standard default location.
+		if runtime.GOOS == "windows" {
+			binDir = filepath.Join(os.Getenv("LocalAppData"), "pnpm")
+		} else {
+			binDir = filepath.Join(home(), ".local", "share", "pnpm")
+		}
+	}
+	if binDir != "" {
+		env["PNPM_HOME"] = binDir
+		env["PATH"] = prependPath(binDir)
+	}
+	return env
+}
+
 func firstLine(s string) string {
 	for _, line := range strings.Split(s, "\n") {
 		line = strings.TrimSpace(line)
@@ -318,4 +369,13 @@ func denoIsStandalone() bool {
 		return false
 	}
 	return true
+}
+
+func yarnIsClassic() bool {
+	out, err := quickOut("yarn", "--version")
+	if err != nil {
+		return false
+	}
+	v := strings.TrimSpace(out)
+	return strings.HasPrefix(v, "1.")
 }

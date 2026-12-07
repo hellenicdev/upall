@@ -4,33 +4,52 @@ import (
 	"context"
 	"os"
 	"runtime"
+	"strings"
 )
 
 // systemUpdaters covers OS-level package managers.
 func systemUpdaters() []Updater {
 	return []Updater{
 		{
-			Name:    "winget",
-			Detect:  func() bool { return isOS("windows") && has("winget") },
-			Command: "winget upgrade --all --silent --accept-package-agreements --accept-source-agreements --disable-interactivity",
+			Name:        "winget",
+			Description: "Windows Package Manager apps",
+			Detect:      func() bool { return isOS("windows") && has("winget") },
+			Command:     "winget upgrade --all --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --include-unknown",
 			Run: func(ctx context.Context) (string, error) {
-				return runCmd(ctx, "winget", "upgrade", "--all", "--silent",
+				out, err := runCmd(ctx, "winget", "upgrade", "--all", "--silent",
 					"--accept-package-agreements", "--accept-source-agreements",
-					"--disable-interactivity")
+					"--disable-interactivity", "--include-unknown")
+				if err == nil {
+					return out, nil
+				}
+				lower := strings.ToLower(out)
+				// winget returns non-zero when some packages failed but others may
+				// have upgraded. Treat "partially succeeded" as a warning, not a hard
+				// failure that hides the real per-package issues.
+				if strings.Contains(lower, "upgrades available") ||
+					strings.Contains(lower, "installed") ||
+					strings.Contains(lower, "package(s) have version numbers") ||
+					strings.Contains(lower, "installer failed") ||
+					strings.Contains(lower, "upgrade blocked") {
+					return out, &partialError{err: err, output: out}
+				}
+				return out, err
 			},
 		},
 		{
-			Name:    "choco",
-			Detect:  func() bool { return isOS("windows") && has("choco") },
-			Command: "choco upgrade all -y",
+			Name:        "choco",
+			Description: "Chocolatey packages",
+			Detect:      func() bool { return isOS("windows") && has("choco") },
+			Command:     "choco upgrade all -y",
 			Run: func(ctx context.Context) (string, error) {
 				return runCmd(ctx, "choco", "upgrade", "all", "-y")
 			},
 		},
 		{
-			Name:    "scoop",
-			Detect:  func() bool { return isOS("windows") && has("scoop") },
-			Command: "scoop update *",
+			Name:        "scoop",
+			Description: "Scoop apps and buckets",
+			Detect:      func() bool { return isOS("windows") && has("scoop") },
+			Command:     "scoop update; scoop update *",
 			Run: func(ctx context.Context) (string, error) {
 				// Update scoop itself and its buckets first, then apps.
 				out1, err1 := runCmd(ctx, "scoop", "update")
@@ -49,9 +68,10 @@ func systemUpdaters() []Updater {
 			},
 		},
 		{
-			Name:    "brew",
-			Detect:  func() bool { return (isOS("darwin", "linux")) && has("brew") },
-			Command: "brew update && brew upgrade && brew cleanup",
+			Name:        "brew",
+			Description: "Homebrew formulae and casks",
+			Detect:      func() bool { return (isOS("darwin", "linux")) && has("brew") },
+			Command:     "brew update && brew upgrade && brew cleanup",
 			Run: func(ctx context.Context) (string, error) {
 				// Run as separate steps so partial progress is visible.
 				var combined string
@@ -192,9 +212,11 @@ func systemUpdaters() []Updater {
 			},
 		},
 		{
-			Name:    "softwareupdate",
-			Detect:  func() bool { return isOS("darwin") && has("softwareupdate") },
-			Command: "softwareupdate -l (lists available macOS updates only; does not install)",
+			Name:        "softwareupdate",
+			Description: "macOS system updates (lists only; does not install)",
+			Risk:        "manual",
+			Detect:      func() bool { return isOS("darwin") && has("softwareupdate") },
+			Command:     "softwareupdate -l",
 			Run: func(ctx context.Context) (string, error) {
 				// List only: installing macOS updates can prompt/reboot, so we never
 				// start them implicitly.

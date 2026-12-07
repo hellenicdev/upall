@@ -9,9 +9,10 @@ import (
 func packageManagerUpdaters() []Updater {
 	return []Updater{
 		{
-			Name:    "nix-env",
-			Detect:  func() bool { return has("nix-env") && !has("home-manager") },
-			Command: "nix-channel --update && nix-env -u '*'",
+			Name:        "nix-env",
+			Description: "Nix user environment packages",
+			Detect:      func() bool { return has("nix-env") && !has("home-manager") },
+			Command:     "nix-channel --update && nix-env -u '*'",
 			Run: func(ctx context.Context) (string, error) {
 				out1, err := runCmd(ctx, "nix-channel", "--update")
 				combined := out1
@@ -29,9 +30,10 @@ func packageManagerUpdaters() []Updater {
 			},
 		},
 		{
-			Name:    "home-manager",
-			Detect:  func() bool { return has("home-manager") },
-			Command: "nix-channel --update && home-manager switch",
+			Name:        "home-manager",
+			Description: "Nix Home Manager",
+			Detect:      func() bool { return has("home-manager") },
+			Command:     "nix-channel --update && home-manager switch",
 			Run: func(ctx context.Context) (string, error) {
 				out1, err := runCmd(ctx, "nix-channel", "--update")
 				combined := out1
@@ -113,25 +115,38 @@ func packageManagerUpdaters() []Updater {
 			},
 		},
 		{
-			Name:    "vscode-extensions",
-			Detect:  func() bool { return has("code") },
-			Command: "code --update-extensions",
+			Name:        "vscode-extensions",
+			Description: "VS Code extensions",
+			Detect:      func() bool { return has("code") },
+			Command:     "code --update-extensions",
 			Run: func(ctx context.Context) (string, error) {
 				return runCmd(ctx, "code", "--update-extensions")
 			},
 		},
 		{
-			Name:    "antigravity-extensions",
-			Detect:  func() bool { return has("antigravity") && runtime.GOOS != "windows" },
-			Command: "antigravity --update-extensions",
+			Name:        "vscode-insiders-extensions",
+			Description: "VS Code Insiders extensions",
+			Detect:      func() bool { return has("code-insiders") },
+			Command:     "code-insiders --update-extensions",
+			Run: func(ctx context.Context) (string, error) {
+				return runCmd(ctx, "code-insiders", "--update-extensions")
+			},
+		},
+		{
+			Name:        "antigravity-extensions",
+			Description: "Antigravity extensions",
+			Detect:      func() bool { return has("antigravity") && runtime.GOOS != "windows" },
+			Command:     "antigravity --update-extensions",
 			Run: func(ctx context.Context) (string, error) {
 				return runCmd(ctx, "antigravity", "--update-extensions")
 			},
 		},
 		{
-			Name:    "firmware",
-			Detect:  func() bool { return isOS("linux") && has("fwupdmgr") },
-			Command: "fwupdmgr refresh && fwupdmgr get-updates",
+			Name:        "firmware",
+			Description: "Firmware updates (lists only; does not install)",
+			Risk:        "manual",
+			Detect:      func() bool { return isOS("linux") && has("fwupdmgr") },
+			Command:     "fwupdmgr refresh && fwupdmgr get-updates",
 			Run: func(ctx context.Context) (string, error) {
 				// Don't auto-install firmware; just refresh metadata and list updates.
 				out1, err := runPrivileged(ctx, "fwupdmgr", "refresh", "--force")
@@ -155,7 +170,8 @@ func packageManagerUpdaters() []Updater {
 			},
 		},
 		{
-			Name: "wsl",
+			Name:        "wsl",
+			Description: "Windows Subsystem for Linux",
 			// The wsl.exe in WindowsApps is a stub present even when WSL is not
 			// installed. `wsl --status` succeeds only when WSL is actually available.
 			Detect:  func() bool { return isOS("windows") && has("wsl") && quickOK("wsl", "--status") },

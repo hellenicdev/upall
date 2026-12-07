@@ -70,6 +70,13 @@ func quickOK(name string, args ...string) bool {
 	return err == nil
 }
 
+// quickOut runs a fast probe and returns trimmed stdout/stderr.
+func quickOut(name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return runner.Run(ctx, name, args...)
+}
+
 // prependPath returns PATH with dir prepended.
 func prependPath(dir string) string {
 	if dir == "" {
