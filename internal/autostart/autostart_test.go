@@ -14,6 +14,17 @@ func TestCheckStablePathRejectsTemp(t *testing.T) {
 	}
 }
 
+func TestCheckStablePathRejectsResolvedTemp(t *testing.T) {
+	resolved, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		t.Skipf("cannot resolve temp dir: %v", err)
+	}
+	tmp := filepath.Join(resolved, "upall-test", "upall")
+	if err := checkStablePath(tmp); err == nil {
+		t.Fatalf("checkStablePath(%q) should reject temporary paths", tmp)
+	}
+}
+
 func TestCheckStablePathAllowsStable(t *testing.T) {
 	stable := filepath.Join(filepath.Dir(filepath.Clean(os.TempDir())), "upall-stable", "upall")
 	if err := checkStablePath(stable); err != nil {

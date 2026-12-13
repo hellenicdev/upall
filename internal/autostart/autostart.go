@@ -71,16 +71,65 @@ func CurrentStatus() (Status, error) {
 // checkStablePath refuses to pin autostart to a throwaway build directory,
 // which would leave a broken entry as soon as the directory is cleaned up.
 func checkStablePath(exe string) error {
-	tmp := filepath.Clean(os.TempDir())
-	if resolved, err := filepath.EvalSymlinks(tmp); err == nil {
-		tmp = resolved
-	}
-	normExe := strings.ToLower(filepath.Clean(exe))
-	normTmp := strings.ToLower(tmp)
-	if normExe == normTmp || strings.HasPrefix(normExe, normTmp+string(os.PathSeparator)) {
-		return fmt.Errorf("refusing to create autostart for a temporary binary (%s); install upall to a stable path first", exe)
+	for _, temp := range pathVariants(os.TempDir()) {
+		for _, e := range pathVariants(exe) {
+			if pathWithin(temp, e) {
+				return fmt.Errorf("refusing to create autostart for a temporary binary (%s); install upall to a stable path first", exe)
+			}
+		}
 	}
 	return nil
+}
+
+// pathVariants returns the cleaned, absolute, and symlink-resolved forms of a
+// path. Temporary directories differ between these on macOS (/var vs
+// /private/var) and Windows (8.3 short names vs long names), so comparisons
+// have to try each representation.
+func pathVariants(p string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(v string) {
+		v = filepath.Clean(v)
+		if v == "" || seen[v] {
+			return
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	add(p)
+	if abs, err := filepath.Abs(p); err == nil {
+		add(abs)
+	}
+	add(resolveExistingPrefix(p))
+	return out
+}
+
+// resolveExistingPrefix resolves symlinks and short names for the longest
+// existing ancestor of p, then re-appends the part that does not exist yet.
+func resolveExistingPrefix(p string) string {
+	p = filepath.Clean(p)
+	var tail []string
+	cur := p
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return resolved
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
+func pathWithin(parent, child string) bool {
+	parent = strings.ToLower(filepath.Clean(parent))
+	child = strings.ToLower(filepath.Clean(child))
+	return child == parent || strings.HasPrefix(child, parent+string(os.PathSeparator))
 }
 
 // commandLine renders a human-readable command line for status output.

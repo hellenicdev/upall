@@ -31,7 +31,7 @@ Download the archive for your platform from the [Releases](https://github.com/he
 ### Build from source (Go 1.22+)
 
 ```sh
-go install github.com/hellenicdev/upall/cmd/upall@v0.1.3
+go install github.com/hellenicdev/upall/cmd/upall@v0.1.4
 ```
 
 > Use an explicit release tag (replace with the latest release). `@latest` can resolve to a stale pseudo-version on this module.
@@ -191,7 +191,7 @@ Verify the checksum and the build provenance:
 ```sh
 sha256sum -c checksums.txt
 
-gh attestation verify upall_v0.1.3_linux_amd64.tar.gz \
+gh attestation verify upall_v0.1.4_linux_amd64.tar.gz \
   --repo hellenicdev/upall
 ```
 
@@ -205,7 +205,7 @@ cosign verify-blob \
   checksums.txt
 ```
 
-On Windows, use `Get-FileHash .\upall_v0.1.3_windows_amd64.zip -Algorithm SHA256` and compare it with `checksums.txt`.
+On Windows, use `Get-FileHash .\upall_v0.1.4_windows_amd64.zip -Algorithm SHA256` and compare it with `checksums.txt`.
 
 ### Enabling publisher signing
 
@@ -274,7 +274,7 @@ This tool is practical, not magical.
 You are resolving an older commit. Install an explicit release tag:
 
 ```sh
-go install github.com/hellenicdev/upall/cmd/upall@v0.1.3
+go install github.com/hellenicdev/upall/cmd/upall@v0.1.4
 ```
 
 ### `winget` is marked FAILED even though some apps upgraded
