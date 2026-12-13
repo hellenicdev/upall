@@ -52,11 +52,24 @@ func Run(ctx context.Context, name string, args ...string) (string, error) {
 
 // RunEnv is like Run but adds or overrides environment variables for the child.
 func RunEnv(ctx context.Context, extra map[string]string, name string, args ...string) (string, error) {
+	return RunEnvInDir(ctx, extra, "", name, args...)
+}
+
+// RunInDir is like Run but starts the child in dir.
+func RunInDir(ctx context.Context, dir string, name string, args ...string) (string, error) {
+	return RunEnvInDir(ctx, nil, dir, name, args...)
+}
+
+// RunEnvInDir is like RunEnv but also sets the child's working directory.
+func RunEnvInDir(ctx context.Context, extra map[string]string, dir string, name string, args ...string) (string, error) {
 	cmd := command(ctx, name, args...)
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
 	cmd.Env = mergeEnv(os.Environ(), extra)
+	if dir != "" {
+		cmd.Dir = dir
+	}
 	err := cmd.Run()
 	out := strings.TrimSpace(buf.String())
 	if err != nil {

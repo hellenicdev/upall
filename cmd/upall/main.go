@@ -14,6 +14,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/hellenicdev/upall/internal/autostart"
 	"github.com/hellenicdev/upall/internal/runner"
 	"github.com/hellenicdev/upall/internal/updaters"
 )
@@ -23,6 +24,13 @@ var (
 )
 
 func main() {
+	if handled, code := handleAutostartCommand(os.Args[1:]); handled {
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
+
 	var (
 		listOnly = flag.Bool("list", false, "List detected updaters and exit")
 		dryRun   = flag.Bool("dry-run", false, "Show what would run without executing")
@@ -37,7 +45,7 @@ func main() {
 	)
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "upall - update the tools installed on this machine\n\n")
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage:\n  upall [flags]\n\nFlags:\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage:\n  upall [flags]\n  upall autostart <install|uninstall|status>\n\nFlags:\n")
 		flag.PrintDefaults()
 		fmt.Fprintf(flag.CommandLine.Output(), "\nExamples:\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "  upall                     Update everything detected on this machine\n")
@@ -46,6 +54,7 @@ func main() {
 		fmt.Fprintf(flag.CommandLine.Output(), "  upall --only winget,scoop Run only selected updaters\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "  upall --exclude winget    Skip selected updaters\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "  upall --strict            Treat warnings as failures\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "  upall autostart install   Run upall automatically at login\n")
 	}
 	flag.Parse()
 
@@ -129,6 +138,133 @@ func versionString() string {
 		}
 	}
 	return version
+}
+
+// handleAutostartCommand intercepts subcommands before flag parsing so that
+// `upall autostart ...` does not conflict with the update flags.
+func handleAutostartCommand(args []string) (bool, int) {
+	if len(args) == 0 {
+		return false, 0
+	}
+	switch strings.ToLower(args[0]) {
+	case "autostart":
+		return true, runAutostart(args[1:])
+	case "install-autostart":
+		return true, runAutostart(append([]string{"install"}, args[1:]...))
+	case "uninstall-autostart":
+		return true, runAutostart([]string{"uninstall"})
+	case "autostart-status":
+		return true, runAutostart([]string{"status"})
+	}
+	return false, 0
+}
+
+func runAutostart(args []string) int {
+	color := supportsColor() && os.Getenv("NO_COLOR") == ""
+	if len(args) == 0 {
+		printAutostartUsage()
+		return 2
+	}
+
+	action := strings.ToLower(args[0])
+	rest := args[1:]
+
+	switch action {
+	case "help", "-h", "--help":
+		printAutostartUsage()
+		return 0
+
+	case "status":
+		if len(rest) > 0 {
+			fmt.Fprintf(os.Stderr, "error: `upall autostart status` takes no arguments\n")
+			return 2
+		}
+		st, err := autostart.CurrentStatus()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
+		if !st.Installed {
+			fmt.Printf("%s autostart is not installed.\n", bold(color, "upall"))
+			fmt.Printf("Install it with: %s\n", bold(color, "upall autostart install"))
+			return 1
+		}
+		fmt.Printf("%s autostart is installed.\n", green(color, "✓"))
+		fmt.Printf("  Backend: %s\n", st.Backend)
+		if st.Detail != "" {
+			fmt.Printf("  Detail:  %s\n", st.Detail)
+		}
+		fmt.Printf("Remove it with: %s\n", bold(color, "upall autostart uninstall"))
+		return 0
+
+	case "install":
+		extra, ok := autostartExtraArgs(rest)
+		if !ok {
+			fmt.Fprintln(os.Stderr, "error: unexpected arguments. Use `upall autostart install [-- extra upall flags]`.")
+			return 2
+		}
+		st, err := autostart.Install(extra)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
+		fmt.Printf("%s autostart installed.\n", green(color, "✓"))
+		fmt.Printf("  Backend: %s\n", st.Backend)
+		fmt.Printf("  Command: %s\n", st.Detail)
+		fmt.Println()
+		fmt.Println(dim(color, "upall will now run once at login as your user, without elevation."))
+		fmt.Println(dim(color, "System-level updates may still prompt for credentials or be skipped."))
+		fmt.Printf("Remove it with: %s\n", bold(color, "upall autostart uninstall"))
+		return 0
+
+	case "uninstall", "remove":
+		if len(rest) > 0 {
+			fmt.Fprintln(os.Stderr, "error: `upall autostart uninstall` takes no arguments")
+			return 2
+		}
+		st, err := autostart.Uninstall()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
+		if st.Installed {
+			fmt.Printf("%s autostart is still installed: %s\n", yellow(color, "!"), st.Backend)
+			return 1
+		}
+		fmt.Printf("%s autostart removed.\n", green(color, "✓"))
+		return 0
+
+	default:
+		fmt.Fprintf(os.Stderr, "unknown autostart command %q\n\n", action)
+		printAutostartUsage()
+		return 2
+	}
+}
+
+// autostartExtraArgs accepts extra upall flags only after `--` so they cannot
+// be confused with autostart's own arguments.
+func autostartExtraArgs(args []string) ([]string, bool) {
+	if len(args) == 0 {
+		return nil, true
+	}
+	if args[0] != "--" {
+		return nil, false
+	}
+	return args[1:], true
+}
+
+func printAutostartUsage() {
+	fmt.Println("Manage running upall automatically at login.")
+	fmt.Println()
+	fmt.Println("Usage:")
+	fmt.Println("  upall autostart install                  Install a per-user login entry")
+	fmt.Println("  upall autostart install -- <flags>       Run a narrower update set at login")
+	fmt.Println("  upall autostart status                   Show the current autostart entry")
+	fmt.Println("  upall autostart uninstall                Remove the autostart entry")
+	fmt.Println()
+	fmt.Println("Examples:")
+	fmt.Println("  upall autostart install -- --exclude winget")
+	fmt.Println("  upall autostart install -- --only scoop,npm-global")
 }
 
 func runSequential(ctx context.Context, detected []updaters.Updater, timeout time.Duration, dryRun bool, verbose bool, color bool) []runner.Result {

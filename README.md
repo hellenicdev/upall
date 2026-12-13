@@ -15,6 +15,8 @@ Keeping a machine up to date usually means remembering a pile of commands: `wing
 - **One command** to update detected system package managers and dev tools
 - **Cross-platform**: Windows, macOS, Linux
 - **Safe by default**: dry-run mode, explicit target selection, per-updater timeouts, and no firmware/OS auto-install surprises
+- **Docker-aware**: pulls newer images used by your containers, and can update opted-in Compose projects end to end
+- **Autostart**: one command to run updates automatically at login
 - **Friendly output**: clear progress, warnings vs. failures, and actionable hints when something needs manual attention
 - **No daemon, no config required**: it inspects your `PATH` and runs native update commands
 - **Extensible**: add a new updater in `internal/updaters/`
@@ -29,7 +31,7 @@ Download the archive for your platform from the [Releases](https://github.com/he
 ### Build from source (Go 1.22+)
 
 ```sh
-go install github.com/hellenicdev/upall/cmd/upall@v0.1.2
+go install github.com/hellenicdev/upall/cmd/upall@v0.1.3
 ```
 
 > Use an explicit release tag (replace with the latest release). `@latest` can resolve to a stale pseudo-version on this module.
@@ -79,6 +81,10 @@ upall --verbose            # print output from successful updaters too
 upall --strict             # treat warnings as failures (for CI)
 upall --parallel           # run updaters in parallel (experimental)
 upall --version
+
+upall autostart install    # run upall automatically at login
+upall autostart status
+upall autostart uninstall
 ```
 
 ### Typical workflow
@@ -93,6 +99,69 @@ upall --dry-run
 # 3) Run for real
 upall
 ```
+
+## Run automatically at login
+
+`upall autostart install` registers a **per-user** login entry. No system-wide service and no admin rights are required, so the entry belongs to your account and is easy to remove.
+
+```sh
+upall autostart install                        # every detected updater at login
+upall autostart install -- --exclude winget    # narrower set (anything after --)
+upall autostart status                         # is it installed, and where?
+upall autostart uninstall                      # remove it
+```
+
+| OS | Mechanism | Notes |
+|---|---|---|
+| Windows | Task Scheduler logon trigger, 2-minute delay | Falls back to the `HKCU\...\Run` key if Task Scheduler creation is denied |
+| macOS | launchd LaunchAgent in `~/Library/LaunchAgents` | Output is appended to `~/Library/Logs/upall-autostart.log` |
+| Linux | systemd user service | Falls back to an XDG `.desktop` autostart entry when no systemd user manager is available (e.g. WSL, minimal containers) |
+
+`upall autostart status` prints the backend it found, and exits non-zero when autostart is not installed, which makes it usable in scripts.
+
+Autostart runs as **you**, without elevation. Updaters that need root/admin may prompt for credentials or fail with a permission warning; use `--exclude` if you want to keep the unattended run limited to user-scoped tools:
+
+```sh
+upall autostart install -- --exclude apt,dnf,snap,winget
+```
+
+Logs:
+
+- Windows: Task Scheduler → *Task Scheduler Library* → `upall-autostart` → **History**
+- macOS: `tail -f ~/Library/Logs/upall-autostart.log`
+- Linux (systemd): `journalctl --user -u upall-autostart.service`
+
+## Docker containers
+
+Containers are immutable, so there is no generic "patch a running container" operation. `upall` does the safe part automatically and leaves the disruptive part to you:
+
+- **`docker-images`** (on by default when Docker is running) pulls the newest version of every pullable image used by a container. It **does not restart or recreate anything**. If a container is still on the old image, the output lists it and tells you to recreate it.
+- **`docker-compose`** (opt-in) runs `docker compose pull` followed by `docker compose up -d --no-build` for the projects you explicitly list. This *does* recreate containers, so it is marked as a risk in `--list`.
+
+`upall` never scans your disk for Compose files. Point it at the projects you want updated:
+
+```sh
+# macOS / Linux
+export UPALL_COMPOSE_DIRS="$HOME/projects/web,$HOME/projects/api"
+
+# Windows PowerShell
+$env:UPALL_COMPOSE_DIRS = "$HOME\projects\web;$HOME\projects\api"
+```
+
+Or name the files explicitly (comma- or semicolon-separated):
+
+```sh
+export UPALL_COMPOSE_FILES="/srv/app/compose.yaml,/srv/api/docker-compose.yml"
+```
+
+Preview what would happen first:
+
+```sh
+upall --only docker-compose --dry-run
+upall --only docker-compose
+```
+
+> Compose updates assume the project already exists. `upall` does not create new containers, prune images, or touch volumes. `docker compose up -d` can restart services briefly.
 
 ## Releases & signing
 
@@ -122,7 +191,7 @@ Verify the checksum and the build provenance:
 ```sh
 sha256sum -c checksums.txt
 
-gh attestation verify upall_v0.1.1_linux_amd64.tar.gz \
+gh attestation verify upall_v0.1.3_linux_amd64.tar.gz \
   --repo hellenicdev/upall
 ```
 
@@ -136,7 +205,7 @@ cosign verify-blob \
   checksums.txt
 ```
 
-On Windows, use `Get-FileHash .\upall_v0.1.1_windows_amd64.zip -Algorithm SHA256` and compare it with `checksums.txt`.
+On Windows, use `Get-FileHash .\upall_v0.1.3_windows_amd64.zip -Algorithm SHA256` and compare it with `checksums.txt`.
 
 ### Enabling publisher signing
 
@@ -179,6 +248,7 @@ base64 -w0 cert.p12 > cert.p12.b64
 | Python | `pipx`, `uv tool`, `uv self` (standalone installs), outdated user-site `pip` packages (list only) |
 | Rust | `rustup`, `cargo-install-update` (when installed) |
 | Ruby / .NET / PHP / others | `gem`, `dotnet tool` (global), `composer global`, `juliaup`, `flutter`, `opam`, `conda`, `helm repo update` |
+| Docker | `docker-images` (pull images used by containers, no restart), `docker-compose` (opt-in pull + recreate from `UPALL_COMPOSE_DIRS` / `UPALL_COMPOSE_FILES`) |
 | Dev tools | `gh` extensions, VS Code / VS Code Insiders extensions, `fisher`, `tldr`, `chezmoi`, Neovim `lazy.nvim` plugins |
 
 > The exact command for each updater is visible via `upall --list` and `upall --dry-run`.
@@ -193,6 +263,8 @@ This tool is practical, not magical.
 - **Review first.** Run `upall --list` and `upall --dry-run` before a real run. Use `--only` / `--exclude` to control scope.
 - **Privileges.** Some system updaters need admin/root permissions. On Unix, `upall` uses `sudo` when not root.
 - **Guardrails.** macOS `softwareupdate` only lists updates (it does not auto-install or reboot). `fwupdmgr` refreshes/lists firmware updates (it does not auto-install). `deno`/`uv` self-update is skipped when they appear to be package-manager-owned.
+- **Docker is pull-only by default.** `docker-images` never restarts or recreates containers. Compose projects are updated only when you opt in with `UPALL_COMPOSE_DIRS`/`UPALL_COMPOSE_FILES`, and `docker compose up -d` can briefly restart services. Images, containers, volumes, and build caches are never pruned.
+- **Autostart is per-user.** `upall autostart install` creates a login entry for your account; it does not create a system service or grant elevation. Updaters that need root/admin may prompt or warn during an unattended run.
 - **Scope.** Global package managers/tools only. `upall` does not update project-local dependencies (lockfiles, virtualenvs, `node_modules`, etc.).
 
 ## Troubleshooting
@@ -202,7 +274,7 @@ This tool is practical, not magical.
 You are resolving an older commit. Install an explicit release tag:
 
 ```sh
-go install github.com/hellenicdev/upall/cmd/upall@v0.1.0
+go install github.com/hellenicdev/upall/cmd/upall@v0.1.3
 ```
 
 ### `winget` is marked FAILED even though some apps upgraded
@@ -231,6 +303,29 @@ PowerShell does not run executables from the current directory by name. Use:
 .\upall.exe
 ```
 
+### Docker updaters are not detected
+
+`upall` only enables Docker updaters when the daemon answers (`docker info`). Start Docker Desktop or the Docker service and re-run `upall --list`. If Docker is running:
+
+- `docker-images` is detected automatically.
+- `docker-compose` additionally needs at least one entry in `UPALL_COMPOSE_DIRS` or `UPALL_COMPOSE_FILES`, plus Docker Compose v2 (`docker compose`) or standalone `docker-compose`.
+
+### Autostart installed, but nothing seems to run
+
+- The entry runs at **login**, not at boot, and as your user without elevation.
+- Windows: Task Scheduler runs it 2 minutes after you sign in. Check the task's **History** tab.
+- macOS: check `~/Library/Logs/upall-autostart.log`.
+- Linux (systemd): `systemctl --user status upall-autostart.service` and `journalctl --user -u upall-autostart.service`.
+- If the binary was moved or deleted, reinstall the entry: `upall autostart uninstall && upall autostart install`.
+
+`upall autostart install` refuses to pin a binary inside a temporary build directory. Install `upall` somewhere stable first.
+
+### `upall autostart install` fails
+
+On Windows it first tries Task Scheduler and falls back to the current-user `Run` key automatically. If both fail, the account is heavily restricted; use Task Scheduler manually with an "At log on" trigger pointing at the `upall` binary.
+
+On Linux, if no systemd user manager is available, `upall` writes an XDG autostart entry instead. Entries in `~/.config/autostart` only run when a desktop session starts.
+
 ## How it works
 
 1. `upall` checks for known tools on `PATH` (and a few common locations).
@@ -254,16 +349,25 @@ Not by themselves. If the `.exe` was installed through winget/Scoop/Chocolatey, 
 
 Yes. Any update can break things. Use `--dry-run`, `--only`, and `--exclude` to stay in control.
 
+### Does it update Docker containers?
+
+It pulls newer images for the containers you already have, and reports which containers are still running an older image. It deliberately does **not** recreate running containers by default. For Compose projects you explicitly list, `docker-compose` can pull and recreate them in one step.
+
+### Can it run on a schedule or at startup?
+
+Yes, at login: `upall autostart install`. For anything more specific, use your OS scheduler (Task Scheduler, launchd, or a systemd user timer) and call `upall` directly.
+
 ### Does it need config?
 
-No. You can just run `upall`.
+No. You can just run `upall`. Docker Compose projects are the one opt-in feature, because guessing which projects to restart would be unsafe.
 
 ## Project layout
 
 ```text
 cmd/upall/           CLI entrypoint
 internal/runner/     command execution helpers
-internal/updaters/   updater definitions (system, packages, language tools)
+internal/updaters/   updater definitions (system, packages, language tools, Docker)
+internal/autostart/  per-user login entries (Task Scheduler, launchd, systemd/XDG)
 .github/workflows/   CI build matrix and signed release pipeline
 ```
 

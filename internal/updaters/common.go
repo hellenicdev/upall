@@ -47,6 +47,7 @@ func All() []Updater {
 	out = append(out, packageManagerUpdaters()...)
 	out = append(out, languageUpdaters()...)
 	out = append(out, toolUpdaters()...)
+	out = append(out, dockerUpdaters()...)
 	return out
 }
 
@@ -60,6 +61,10 @@ func runCmd(ctx context.Context, name string, args ...string) (string, error) {
 
 func runCmdEnv(ctx context.Context, env map[string]string, name string, args ...string) (string, error) {
 	return runner.RunEnv(ctx, env, name, args...)
+}
+
+func runCmdInDir(ctx context.Context, dir string, name string, args ...string) (string, error) {
+	return runner.RunInDir(ctx, dir, name, args...)
 }
 
 // quickOK runs a fast probe with a short timeout and reports success.
