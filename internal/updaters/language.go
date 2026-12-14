@@ -36,7 +36,49 @@ func languageUpdaters() []Updater {
 			Detect:      func() bool { return has("npm") },
 			Command:     "npm update -g",
 			Run: func(ctx context.Context) (string, error) {
-				return runCmd(ctx, "npm", "update", "-g")
+				prefix, _ := npmGlobalPrefix()
+
+				// If upall was started as root via sudo, keep system prefixes as root
+				// but run user-owned prefixes as the original user to avoid creating
+				// root-owned files in their home directory.
+				if user := invokingUser(); user != "" && runtime.GOOS != "windows" {
+					if npmPrefixOwnedByUser(prefix) {
+						return runAsInvokingUser(ctx, "npm", "update", "-g")
+					}
+					return runCmd(ctx, "npm", "update", "-g")
+				}
+
+				out, err := runCmd(ctx, "npm", "update", "-g")
+				if err == nil {
+					return out, nil
+				}
+				if !isNpmPermissionError(out, err) {
+					return out, err
+				}
+				// System/root-owned prefix: retry with non-interactive sudo.
+				// This fixes the common case where Node was installed via apt/system
+				// packages and global npm modules live under /usr.
+				// We use sudo -n because upall captures command output (no TTY for a
+				// password prompt). If passwordless sudo is unavailable, fall through
+				// to the actionable warning.
+				if runtime.GOOS != "windows" && !isRoot() && npmPrefixNeedsPrivilege(prefix) && has("sudo") {
+					sudoOut, sudoErr := runCmd(ctx, "sudo", "-n", "npm", "update", "-g")
+					combined := out
+					if strings.TrimSpace(sudoOut) != "" {
+						if combined != "" {
+							combined += "\n"
+						}
+						combined += "$ sudo -n npm update -g\n" + sudoOut
+					}
+					if sudoErr == nil {
+						return combined, nil
+					}
+					// If sudo couldn't run non-interactively, keep the original error
+					// context so the warning tells the user what to do manually.
+					out = combined
+					err = sudoErr
+				}
+				return out, err
 			},
 		},
 		{
@@ -47,9 +89,11 @@ func languageUpdaters() []Updater {
 			Run: func(ctx context.Context) (string, error) {
 				env := pnpmEnv(ctx)
 				// pnpm v9+ uses `pnpm update -g`; older versions use `pnpm -g update`.
-				out, err := runCmdEnv(ctx, env, "pnpm", "update", "-g")
+				// If upall is running as root via sudo, run pnpm as the original user:
+				// pnpm manages user-home global packages and refuses to run under sudo.
+				out, err := runAsInvokingUserEnv(ctx, env, "pnpm", "update", "-g")
 				if err != nil && (strings.Contains(out, "Unknown") || strings.Contains(strings.ToLower(out), "unknown option")) {
-					return runCmdEnv(ctx, env, "pnpm", "-g", "update")
+					return runAsInvokingUserEnv(ctx, env, "pnpm", "-g", "update")
 				}
 				return out, err
 			},
@@ -60,7 +104,9 @@ func languageUpdaters() []Updater {
 			Detect:      func() bool { return has("yarn") && yarnIsClassic() },
 			Command:     "yarn global upgrade",
 			Run: func(ctx context.Context) (string, error) {
-				out, err := runCmd(ctx, "yarn", "global", "upgrade")
+				// User-scoped: when upall was started with sudo, keep yarn operating
+				// on the invoking user's home/config.
+				out, err := runAsInvokingUser(ctx, "yarn", "global", "upgrade")
 				return out, err
 			},
 		},
@@ -308,6 +354,90 @@ func pnpmGlobalBin(ctx context.Context) string {
 
 // pnpmEnv builds the environment for pnpm global operations. Newer pnpm
 // versions require PNPM_HOME to be set and present on PATH.
+func npmGlobalPrefix() (string, error) {
+	out, err := quickOut("npm", "config", "get", "prefix")
+	if err != nil {
+		return "", err
+	}
+	prefix := firstLine(out)
+	if prefix == "" || strings.EqualFold(prefix, "undefined") || strings.EqualFold(prefix, "null") {
+		return "", os.ErrNotExist
+	}
+	return prefix, nil
+}
+
+func npmPrefixOwnedByUser(prefix string) bool {
+	user := invokingUser()
+	if user == "" || prefix == "" {
+		return false
+	}
+	clean := filepath.Clean(prefix)
+	for _, sys := range []string{"/usr", "/usr/local", "/lib", "/lib64", "/snap"} {
+		if clean == sys || strings.HasPrefix(clean, sys+"/") {
+			return false
+		}
+	}
+	for _, homeBase := range []string{"/home/" + user, "/Users/" + user, "/root"} {
+		if clean == homeBase || strings.HasPrefix(clean, homeBase+"/") {
+			return homeBase != "/root"
+		}
+	}
+	// Unknown non-system path under /home is treated as user-owned.
+	if strings.HasPrefix(clean, "/home/") {
+		return true
+	}
+	return false
+}
+
+func npmPrefixNeedsPrivilege(prefix string) bool {
+	if runtime.GOOS == "windows" || prefix == "" {
+		return false
+	}
+	clean := filepath.Clean(prefix)
+	if clean == "/usr" || clean == "/usr/local" || strings.HasPrefix(clean, "/usr/") {
+		return !pathWritable(clean)
+	}
+	return !pathWritable(clean)
+}
+
+func pathWritable(dir string) bool {
+	info, err := os.Stat(dir)
+	if err != nil {
+		// Fall back to nearest existing parent.
+		parent := filepath.Dir(dir)
+		for parent != dir {
+			if pinfo, perr := os.Stat(parent); perr == nil {
+				info = pinfo
+				dir = parent
+				break
+			}
+			dir = parent
+			parent = filepath.Dir(parent)
+		}
+		if info == nil {
+			return false
+		}
+	}
+	if !info.IsDir() {
+		dir = filepath.Dir(dir)
+	}
+	f, err := os.CreateTemp(dir, ".upall-write-*")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	f.Close()
+	_ = os.Remove(name)
+	return true
+}
+
+func isNpmPermissionError(out string, err error) bool {
+	lower := strings.ToLower(out + "\n" + err.Error())
+	return strings.Contains(lower, "eacces") ||
+		strings.Contains(lower, "permission denied") ||
+		strings.Contains(lower, "access is denied")
+}
+
 func pnpmEnv(ctx context.Context) map[string]string {
 	env := map[string]string{}
 	binDir := pnpmGlobalBin(ctx)

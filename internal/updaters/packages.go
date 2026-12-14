@@ -120,7 +120,10 @@ func packageManagerUpdaters() []Updater {
 			Detect:      func() bool { return has("code") },
 			Command:     "code --update-extensions",
 			Run: func(ctx context.Context) (string, error) {
-				return runCmd(ctx, "code", "--update-extensions")
+				// When upall is started with sudo, run VS Code as the original user.
+				// VS Code refuses to run as root unless --no-sandbox/--user-data-dir
+				// are passed, which is unsafe and would target the wrong profile.
+				return runAsInvokingUser(ctx, "code", "--update-extensions")
 			},
 		},
 		{
@@ -129,7 +132,7 @@ func packageManagerUpdaters() []Updater {
 			Detect:      func() bool { return has("code-insiders") },
 			Command:     "code-insiders --update-extensions",
 			Run: func(ctx context.Context) (string, error) {
-				return runCmd(ctx, "code-insiders", "--update-extensions")
+				return runAsInvokingUser(ctx, "code-insiders", "--update-extensions")
 			},
 		},
 		{

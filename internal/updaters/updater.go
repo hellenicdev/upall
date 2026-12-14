@@ -103,6 +103,9 @@ func classifyWarning(out string, err error) string {
 	case strings.Contains(lower, "different install technology"),
 		strings.Contains(lower, "installer type does not match"):
 		return "package install technology changed; uninstall the old package and install the new version manually"
+	case (strings.Contains(lower, "eacces") || strings.Contains(lower, "permission denied") || strings.Contains(lower, "operation not permitted")) &&
+		(strings.Contains(lower, "npm update -g") || strings.Contains(lower, "node_modules") && strings.Contains(lower, "npm err!")):
+		return "permission denied updating global npm packages; if npm uses a system prefix, run `sudo npm update -g` or move npm globals to a user-owned prefix (then rerun `upall` without sudo)"
 	case strings.Contains(lower, "access is denied"),
 		strings.Contains(lower, "permission denied"),
 		strings.Contains(lower, "operation not permitted"):
