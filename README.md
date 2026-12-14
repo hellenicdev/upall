@@ -21,6 +21,7 @@ Keeping a machine up to date usually means remembering a pile of commands: `wing
 - **No daemon, no config required**: it inspects your `PATH` and runs native update commands
 - **Extensible**: add a new updater in `internal/updaters/`
 - **Transparent**: shows the exact command it runs for each updater
+- **Experimental `upall executables`**: opt-in updates for a small catalog of stand-alone Windows apps, shipped only in pre-release builds. It can break applications — read the warning below.
 
 ## Install
 
@@ -85,7 +86,13 @@ upall --version
 upall autostart install    # run upall automatically at login
 upall autostart status
 upall autostart uninstall
+
+# Pre-release builds only (see "Experimental" below)
+upall executables --check  # report updates for stand-alone Windows apps
+upall executables          # scan, then prompt before installing
 ```
+
+> `upall executables` is **not present in stable releases**. Stable binaries print an explanation and exit with code 2.
 
 ### Typical workflow
 
@@ -162,6 +169,90 @@ upall --only docker-compose
 ```
 
 > Compose updates assume the project already exists. `upall` does not create new containers, prune images, or touch volumes. `docker compose up -d` can restart services briefly.
+
+## Experimental: stand-alone Windows apps (`upall executables`)
+
+> **EXPERIMENTAL — NOT STABLE.** `upall executables` downloads and runs third-party installers. It can break, corrupt, or downgrade applications, lose settings, or fail halfway. There is no automatic rollback. Do not run it unattended. Back up important data first.
+>
+> This command ships **only in pre-release builds** (for example `v0.2.0-alpha.1`), never in a stable release. Its catalog format and flags may change between pre-releases. Report breakage at [github.com/hellenicdev/upall/issues](https://github.com/hellenicdev/upall/issues).
+
+Plain `upall` updates tools that were installed through a package manager. `upall executables` is an opt-in experiment for a **small, fixed catalog** of GUI applications that update themselves with a normal installer. It never guesses: an app is only touched if its uninstall entry matches a catalog rule.
+
+### Install a pre-release build
+
+Download the archive for your platform from the [Releases](https://github.com/hellenicdev/upall/releases) page and pick a tag containing a hyphen, such as `v0.2.0-alpha.1`. Builds from those tags are compiled with the `experimental` build tag and published as GitHub pre-releases.
+
+To build it yourself:
+
+```sh
+go build -tags experimental -o upall ./cmd/upall
+```
+
+A build **without** `-tags experimental` contains only a stub. Running `upall executables` there prints a message and exits with code 2.
+
+### Usage
+
+```sh
+upall executables                       # scan, then prompt before installing
+upall executables --check               # report only; exit 2 if updates exist
+upall executables --dry-run             # alias for --check
+upall executables --apply               # apply, still asks for confirmation
+upall executables --apply --yes         # no prompt (required when non-interactive)
+upall executables --only audacity,obs-studio
+upall executables --exclude vlc
+upall executables --include-beta        # allow prerelease vendor versions
+upall executables --catalog             # show the built-in app catalog
+upall executables --include-unknown     # also list uncataloged installed apps
+upall executables --timeout 30m         # per-app download/install timeout
+upall executables --allow-unsigned audacity   # accept an unsigned installer for one app
+```
+
+Exit codes:
+
+| Code | Meaning |
+|---|---|
+| `0` | Nothing to do, or the requested action completed without failures |
+| `1` | An error occurred (or a warning with `--strict`) |
+| `2` | `--check` found updates, or the command was used incorrectly |
+
+When stdin is not a terminal, the default mode and `--apply` without `--yes` refuse to change anything. Machine-wide installs require an elevated terminal; `upall` never triggers UAC or `sudo` on its own.
+
+### Which apps are covered
+
+The catalog is embedded in the binary. Each entry uses one of three backends:
+
+| App ID | Application | Backend |
+|---|---|---|
+| `audacity` | Audacity | Direct GitHub release (MSI) |
+| `notepad-plus-plus` | Notepad++ | Direct GitHub release (NSIS) |
+| `obs-studio` | OBS Studio | Direct GitHub release (NSIS) |
+| `orca-slicer` | OrcaSlicer | winget (`SoftFever.OrcaSlicer`) |
+| `7zip` | 7-Zip | winget (`7zip.7zip`) |
+| `vlc` | VLC media player | winget (`VideoLAN.VLC`) |
+| `gimp` | GIMP | winget (`GIMP.GIMP`) |
+| `blender` | Blender | winget (`BlenderFoundation.Blender`) |
+| `sharex` | ShareX | winget (`ShareX.ShareX`) |
+| `dbeaver` | DBeaver Community | winget (`DBeaver.DBeaver.Community`) |
+| `github-desktop` | GitHub Desktop | Detection only (self-updater) |
+| `android-studio` | Android Studio | Detection only (self-updater) |
+
+- **Direct** entries fetch the newest stable GitHub release, choose the vendor installer for your architecture, verify its published SHA-256 digest, verify its Authenticode signature and publisher, then run it silently.
+- **winget** entries delegate to `winget upgrade --id ... --exact --silent`, so the winget manifest supplies hashes and silent switches.
+- **Self-updater** entries are reported but never modified. GitHub Desktop and Android Studio update themselves.
+
+### Safety rules
+
+- **Catalog only.** No disk scanning and no arbitrary `.exe` support. Discovery reads only the standard per-user and machine-wide uninstall registry keys.
+- **No downgrades.** If the installed version is newer than the newest release, it is skipped.
+- **No silent trust bypass.** Installers are hash-checked when a digest exists. Direct entries also require a valid Authenticode signature from the expected publisher. `--allow-unsigned <id>` is a per-app, explicit override.
+- **No upgrades are silent about risk.** Major-version jumps are flagged, as is a change in installer technology (for example an old Inno Setup install being replaced by an MSI). Those warnings do not block the update; read them before applying.
+- **Running apps are skipped.** Close the app and run the command again.
+- **Managed apps are skipped.** If an app was installed by winget, Scoop, Chocolatey, Steam, the Microsoft Store, or another launcher, `upall executables` reports the owner and leaves it alone.
+- **No rollback.** Installers are kept under the user cache directory for inspection, but a failed or unwanted update must be repaired manually.
+- **Autostart never includes it.** `upall autostart` runs plain `upall`; it cannot invoke `executables`.
+- **Windows only for now.** macOS and Linux are not supported in this first experiment.
+
+Set `UPALL_GITHUB_TOKEN` (or `GH_TOKEN`) to raise the GitHub API rate limit used for direct entries. Release metadata is cached for six hours, and cached data is used when GitHub is unreachable.
 
 ## Releases & signing
 
@@ -258,7 +349,7 @@ base64 -w0 cert.p12 > cert.p12.b64
 This tool is practical, not magical.
 
 - **Not everything is covered.** `upall` updates what it can detect from its built-in updater list. It cannot safely update arbitrary standalone/manual installs (for example a random `.exe` dropped in a folder) because there is no standard source, version, or update channel to trust.
-- **Standalone EXEs:** managed executables *are* covered when they were installed via a supported manager (e.g. winget, Scoop, Chocolatey, Homebrew). Unmanaged EXEs are not auto-updated.
+- **Standalone EXEs:** managed executables *are* covered when they were installed via a supported manager (e.g. winget, Scoop, Chocolatey, Homebrew). Unmanaged EXEs are not auto-updated. The experimental [`upall executables`](#experimental-stand-alone-windows-apps-upall-executables) command covers a small fixed catalog of Windows GUI apps in pre-release builds; it is intentionally not part of stable releases.
 - **No "no-breakage" guarantee.** Updates can include breaking changes. `upall` runs the same native update commands you would run yourself; the risk is the same as updating.
 - **Review first.** Run `upall --list` and `upall --dry-run` before a real run. Use `--only` / `--exclude` to control scope.
 - **Privileges.** Some system updaters need admin/root permissions. On Unix, `upall` uses `sudo` when not root.
@@ -326,6 +417,18 @@ On Windows it first tries Task Scheduler and falls back to the current-user `Run
 
 On Linux, if no systemd user manager is available, `upall` writes an XDG autostart entry instead. Entries in `~/.config/autostart` only run when a desktop session starts.
 
+### `upall executables` says it is not included in stable builds
+
+That is intentional. The command exists only in pre-release builds compiled with `-tags experimental`. Download a tag such as `v0.2.0-alpha.1` from [Releases](https://github.com/hellenicdev/upall/releases), or build it with `go build -tags experimental -o upall ./cmd/upall`.
+
+### `upall executables` skips an app because administrator privileges are required
+
+The app is installed for all users (usually under `C:\Program Files`). Open an elevated terminal and run the command again. `upall` will not raise a UAC prompt on its own.
+
+### `upall executables` refuses an installer because its signature is not valid
+
+The downloaded file did not carry a valid Authenticode signature from the expected publisher, so it was not run. This can also happen if the certificate chain cannot be checked offline. Do not bypass this casually; if you have independently verified the file, `--allow-unsigned <app-id>` accepts the risk for that one app. The SHA-256 digest check still applies.
+
 ## How it works
 
 1. `upall` checks for known tools on `PATH` (and a few common locations).
@@ -343,7 +446,7 @@ No. It updates the things it can *detect and update safely* through supported pa
 
 ### Can it update random `.exe` files?
 
-Not by themselves. If the `.exe` was installed through winget/Scoop/Chocolatey, updating that manager covers it. If it was manually dropped somewhere, there is no safe generic way to know how to update it.
+Not by themselves. If the `.exe` was installed through winget/Scoop/Chocolatey, updating that manager covers it. If it was manually dropped somewhere, there is no safe generic way to know how to update it. Pre-release builds add `upall executables`, which covers a small fixed catalog of known Windows GUI apps; it never touches arbitrary files.
 
 ### Can updates break things?
 

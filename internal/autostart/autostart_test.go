@@ -7,6 +7,27 @@ import (
 	"testing"
 )
 
+func TestValidateExtraArgsRejectsSubcommands(t *testing.T) {
+	for _, args := range [][]string{
+		{"executables"},
+		{"--no-color", "Executables"},
+		{"autostart", "install"},
+	} {
+		if err := validateExtraArgs(args); err == nil {
+			t.Errorf("validateExtraArgs(%v) should fail", args)
+		}
+	}
+	for _, args := range [][]string{
+		nil,
+		{"--exclude", "winget"},
+		{"--only", "brew", "--timeout", "10m"},
+	} {
+		if err := validateExtraArgs(args); err != nil {
+			t.Errorf("validateExtraArgs(%v) = %v, want nil", args, err)
+		}
+	}
+}
+
 func TestCheckStablePathRejectsTemp(t *testing.T) {
 	tmp := filepath.Join(os.TempDir(), "upall-test", "upall")
 	if err := checkStablePath(tmp); err == nil {

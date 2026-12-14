@@ -45,3 +45,36 @@ jobs:
         with:
           name: upall-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/*
+
+  experimental:
+    name: experimental build (windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - name: Vet
+        run: go vet -tags experimental ./...
+      - name: Test
+        run: go test -tags experimental ./...
+      - name: Build experimental binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          go build -tags experimental -o dist/upall.exe ./cmd/upall
+          ./dist/upall.exe --version
+          ./dist/upall.exe executables --catalog
+      - name: Verify stable stub
+        shell: bash
+        run: |
+          set -euo pipefail
+          go build -o dist/upall-stable.exe ./cmd/upall
+          set +e
+          ./dist/upall-stable.exe executables
+          code=$?
+          set -e
+          if [ "$code" -ne 2 ]; then
+            echo "stable build must reject executables with exit code 2, got $code" >&2
+            exit 1
+          fi

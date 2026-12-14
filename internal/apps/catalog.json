@@ -1,0 +1,196 @@
+{
+  "apps": [
+    {
+      "id": "audacity",
+      "name": "Audacity",
+      "backend": "direct",
+      "match": {
+        "displayName": "(?i)^Audacity\\b",
+        "publisher": "(?i)^Audacity"
+      },
+      "source": {
+        "type": "githubRelease",
+        "repo": "audacity/audacity",
+        "tagPattern": "^Audacity-(?P<version>[0-9][0-9A-Za-z._+-]*)$"
+      },
+      "assets": {
+        "windows-amd64": {
+          "pattern": "^audacity-win-[0-9][0-9A-Za-z._+-]*-x86_64\\.msi$",
+          "kind": "msi"
+        },
+        "windows-arm64": {
+          "pattern": "^audacity-win-[0-9][0-9A-Za-z._+-]*-arm64\\.msi$",
+          "kind": "msi"
+        }
+      },
+      "trust": {
+        "requireSignature": true,
+        "requireDigest": true,
+        "signerContains": "MUSECY SM LTD"
+      },
+      "processNames": ["audacity.exe"],
+      "notes": "Official MSI from the Audacity GitHub release; signed by Muse Group."
+    },
+    {
+      "id": "notepad-plus-plus",
+      "name": "Notepad++",
+      "backend": "direct",
+      "match": {
+        "displayName": "(?i)^Notepad\\+\\+",
+        "publisher": "(?i)^Notepad\\+\\+"
+      },
+      "source": {
+        "type": "githubRelease",
+        "repo": "notepad-plus-plus/notepad-plus-plus",
+        "tagPattern": "^v(?P<version>[0-9][0-9A-Za-z._+-]*)$"
+      },
+      "assets": {
+        "windows-amd64": {
+          "pattern": "^npp\\.[0-9][0-9A-Za-z._+-]*\\.Installer\\.x64\\.exe$",
+          "kind": "nsis",
+          "silentArgs": ["/S"]
+        },
+        "windows-arm64": {
+          "pattern": "^npp\\.[0-9][0-9A-Za-z._+-]*\\.Installer\\.arm64\\.exe$",
+          "kind": "nsis",
+          "silentArgs": ["/S"]
+        }
+      },
+      "trust": {
+        "requireSignature": true,
+        "requireDigest": true,
+        "signerContains": "NOTEPAD++"
+      },
+      "processNames": ["notepad++.exe"],
+      "notes": "Official NSIS installer from the Notepad++ GitHub release."
+    },
+    {
+      "id": "obs-studio",
+      "name": "OBS Studio",
+      "backend": "direct",
+      "match": {
+        "displayName": "(?i)^OBS Studio\\b",
+        "publisher": "(?i)^OBS Project"
+      },
+      "source": {
+        "type": "githubRelease",
+        "repo": "obsproject/obs-studio",
+        "tagPattern": "^(?P<version>[0-9][0-9A-Za-z._+-]*)$"
+      },
+      "assets": {
+        "windows-amd64": {
+          "pattern": "^OBS-Studio-[0-9][0-9A-Za-z._+-]*-Windows-x64-Installer\\.exe$",
+          "kind": "nsis",
+          "silentArgs": ["/S"]
+        }
+      },
+      "trust": {
+        "requireSignature": true,
+        "requireDigest": true,
+        "signerContains": "OBS Project"
+      },
+      "processNames": ["obs64.exe"],
+      "notes": "Official NSIS installer from the OBS Studio GitHub release; no arm64 installer is published."
+    },
+    {
+      "id": "orca-slicer",
+      "name": "OrcaSlicer",
+      "backend": "winget",
+      "winget": "SoftFever.OrcaSlicer",
+      "match": {
+        "displayName": "(?i)^OrcaSlicer\\b",
+        "publisher": "(?i)^SoftFever$"
+      },
+      "processNames": ["OrcaSlicer.exe"],
+      "notes": "Delegates to the winget manifest, which carries the silent switches and installer hashes."
+    },
+    {
+      "id": "7zip",
+      "name": "7-Zip",
+      "backend": "winget",
+      "winget": "7zip.7zip",
+      "match": {
+        "displayName": "(?i)^7-Zip\\b"
+      },
+      "processNames": ["7zFM.exe", "7zG.exe"],
+      "notes": "Delegates to winget."
+    },
+    {
+      "id": "vlc",
+      "name": "VLC media player",
+      "backend": "winget",
+      "winget": "VideoLAN.VLC",
+      "match": {
+        "displayName": "(?i)^VLC media player\\b"
+      },
+      "processNames": ["vlc.exe"],
+      "notes": "Delegates to winget."
+    },
+    {
+      "id": "gimp",
+      "name": "GIMP",
+      "backend": "winget",
+      "winget": "GIMP.GIMP",
+      "match": {
+        "displayName": "(?i)^GIMP\\b"
+      },
+      "processNames": ["gimp-3.0.exe", "gimp-2.10.exe"],
+      "notes": "Delegates to winget."
+    },
+    {
+      "id": "blender",
+      "name": "Blender",
+      "backend": "winget",
+      "winget": "BlenderFoundation.Blender",
+      "match": {
+        "displayName": "(?i)^Blender\\b"
+      },
+      "processNames": ["blender.exe"],
+      "notes": "Delegates to winget. Steam-managed Blender installs are skipped."
+    },
+    {
+      "id": "sharex",
+      "name": "ShareX",
+      "backend": "winget",
+      "winget": "ShareX.ShareX",
+      "match": {
+        "displayName": "(?i)^ShareX\\b"
+      },
+      "processNames": ["ShareX.exe"],
+      "notes": "Delegates to winget."
+    },
+    {
+      "id": "dbeaver",
+      "name": "DBeaver Community",
+      "backend": "winget",
+      "winget": "DBeaver.DBeaver.Community",
+      "match": {
+        "displayName": "(?i)^DBeaver\\b"
+      },
+      "processNames": ["dbeaver.exe"],
+      "notes": "Delegates to the winget Community-edition manifest."
+    },
+    {
+      "id": "github-desktop",
+      "name": "GitHub Desktop",
+      "backend": "self-updater",
+      "match": {
+        "displayName": "(?i)^GitHub Desktop\\b",
+        "publisher": "(?i)^GitHub"
+      },
+      "processNames": ["GitHubDesktop.exe"],
+      "notes": "GitHub Desktop updates itself with Squirrel; upall only detects it."
+    },
+    {
+      "id": "android-studio",
+      "name": "Android Studio",
+      "backend": "self-updater",
+      "match": {
+        "displayName": "(?i)^Android Studio\\b",
+        "publisher": "(?i)^Google"
+      },
+      "processNames": ["studio64.exe", "studio.exe"],
+      "notes": "Android Studio uses Google's own updater; upall only detects it."
+    }
+  ]
+}

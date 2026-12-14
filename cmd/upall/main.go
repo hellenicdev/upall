@@ -24,6 +24,12 @@ var (
 )
 
 func main() {
+	if handled, code := handleExecutablesCommand(os.Args[1:]); handled {
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	if handled, code := handleAutostartCommand(os.Args[1:]); handled {
 		if code != 0 {
 			os.Exit(code)
@@ -45,7 +51,7 @@ func main() {
 	)
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "upall - update the tools installed on this machine\n\n")
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage:\n  upall [flags]\n  upall autostart <install|uninstall|status>\n\nFlags:\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "Usage:\n  upall [flags]\n  upall autostart <install|uninstall|status>\n  upall executables [flags]\n\nFlags:\n")
 		flag.PrintDefaults()
 		fmt.Fprintf(flag.CommandLine.Output(), "\nExamples:\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "  upall                     Update everything detected on this machine\n")
@@ -55,11 +61,18 @@ func main() {
 		fmt.Fprintf(flag.CommandLine.Output(), "  upall --exclude winget    Skip selected updaters\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "  upall --strict            Treat warnings as failures\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "  upall autostart install   Run upall automatically at login\n")
+		if experimentalBuild {
+			fmt.Fprintf(flag.CommandLine.Output(), "  upall executables --check Preview updates for stand-alone Windows apps (experimental)\n")
+		}
 	}
 	flag.Parse()
 
 	if *showVer {
-		fmt.Printf("upall %s (%s/%s)\n", versionString(), runtime.GOOS, runtime.GOARCH)
+		channel := "stable"
+		if experimentalBuild {
+			channel = "experimental"
+		}
+		fmt.Printf("upall %s (%s/%s, %s)\n", versionString(), runtime.GOOS, runtime.GOARCH, channel)
 		return
 	}
 
@@ -138,6 +151,19 @@ func versionString() string {
 		}
 	}
 	return version
+}
+
+// handleExecutablesCommand intercepts the experimental subcommand before flag
+// parsing. Stable builds still recognize the name so users get a clear message
+// instead of a confusing flag error.
+func handleExecutablesCommand(args []string) (bool, int) {
+	if len(args) == 0 {
+		return false, 0
+	}
+	if strings.EqualFold(args[0], "executables") {
+		return true, runExecutables(args[1:])
+	}
+	return false, 0
 }
 
 // handleAutostartCommand intercepts subcommands before flag parsing so that

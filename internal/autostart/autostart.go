@@ -51,6 +51,9 @@ func Install(extraArgs []string) (Status, error) {
 	if err != nil {
 		return Status{}, fmt.Errorf("locate upall executable: %w", err)
 	}
+	if err := validateExtraArgs(extraArgs); err != nil {
+		return Status{}, err
+	}
 	if err := checkStablePath(exe); err != nil {
 		return Status{}, err
 	}
@@ -66,6 +69,20 @@ func Uninstall() (Status, error) {
 // CurrentStatus reports whether an autostart entry exists.
 func CurrentStatus() (Status, error) {
 	return status()
+}
+
+// validateExtraArgs keeps subcommands out of the unattended login entry. In
+// particular, autostart must never run the experimental `executables` command.
+func validateExtraArgs(args []string) error {
+	for _, arg := range args {
+		switch strings.ToLower(strings.TrimSpace(arg)) {
+		case "executables":
+			return fmt.Errorf("refusing to add the experimental `upall executables` command to autostart; it must only run interactively")
+		case "autostart":
+			return fmt.Errorf("refusing to nest an autostart subcommand inside the login entry")
+		}
+	}
+	return nil
 }
 
 // checkStablePath refuses to pin autostart to a throwaway build directory,

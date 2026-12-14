@@ -68,14 +68,32 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # Tags containing a hyphen (for example v0.2.0-alpha.1) are pre-releases.
+      # They are the only builds that include the experimental `executables`
+      # command. Stable tags build the stub-only binary.
+      - name: Determine release channel
+        id: channel
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            echo "experimental=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "experimental=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Build
         shell: bash
+        env:
+          EXPERIMENTAL: ${{ steps.channel.outputs.experimental }}
         run: |
           set -euo pipefail
           mkdir -p dist
           bin=upall
           if [ "$GOOS" = "windows" ]; then bin=upall.exe; fi
-          go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "dist/${bin}" ./cmd/upall
+          tags=()
+          if [ "$EXPERIMENTAL" = "true" ]; then tags=(-tags experimental); fi
+          go build "${tags[@]}" -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "dist/${bin}" ./cmd/upall
           # Only execute the binary when it matches the runner architecture.
           if [ "$GOOS" = "$(go env GOHOSTOS)" ] && [ "$GOARCH" = "$(go env GOHOSTARCH)" ]; then
             "./dist/${bin}" --version
@@ -210,8 +228,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          prerelease=()
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then prerelease=(--prerelease); fi
           gh release create "${GITHUB_REF_NAME}" artifacts/* \
             --repo "${GITHUB_REPOSITORY}" \
             --verify-tag \
             --title "${GITHUB_REF_NAME}" \
+            "${prerelease[@]}" \
             --generate-notes
