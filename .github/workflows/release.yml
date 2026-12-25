@@ -93,7 +93,7 @@ jobs:
           if [ "$GOOS" = "windows" ]; then bin=upall.exe; fi
           tags=()
           if [ "$EXPERIMENTAL" = "true" ]; then tags=(-tags experimental); fi
-          go build "${tags[@]}" -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "dist/${bin}" ./cmd/upall
+          go build ${tags[@]+"${tags[@]}"} -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o "dist/${bin}" ./cmd/upall
           # Only execute the binary when it matches the runner architecture.
           if [ "$GOOS" = "$(go env GOHOSTOS)" ] && [ "$GOARCH" = "$(go env GOHOSTARCH)" ]; then
             "./dist/${bin}" --version
