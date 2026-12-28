@@ -38,16 +38,17 @@ func main() {
 	}
 
 	var (
-		listOnly = flag.Bool("list", false, "List detected updaters and exit")
-		dryRun   = flag.Bool("dry-run", false, "Show what would run without executing")
-		only     = flag.String("only", "", "Comma-separated updater names to run (exact match)")
-		exclude  = flag.String("exclude", "", "Comma-separated updater names to skip")
-		timeout  = flag.Duration("timeout", 20*time.Minute, "Per-updater timeout (e.g. 10m, 90s)")
-		verbose  = flag.Bool("verbose", false, "Print command output for successful updaters too")
-		noColor  = flag.Bool("no-color", false, "Disable colored output")
-		parallel = flag.Bool("parallel", false, "Run independent updaters in parallel (experimental)")
-		strict   = flag.Bool("strict", false, "Exit with code 1 on warnings (partial failures/environment issues)")
-		showVer  = flag.Bool("version", false, "Print version and exit")
+		listOnly   = flag.Bool("list", false, "List detected updaters and exit")
+		dryRun     = flag.Bool("dry-run", false, "Show what would run without executing")
+		only       = flag.String("only", "", "Comma-separated updater names to run (exact match)")
+		exclude    = flag.String("exclude", "", "Comma-separated updater names to skip")
+		timeout    = flag.Duration("timeout", 20*time.Minute, "Per-updater timeout (e.g. 10m, 90s)")
+		verbose    = flag.Bool("verbose", false, "Print command output for successful updaters too")
+		fullOutput = flag.Bool("full-output", false, "Print full untruncated output for every updater")
+		noColor    = flag.Bool("no-color", false, "Disable colored output")
+		parallel   = flag.Bool("parallel", false, "Run independent updaters in parallel (experimental)")
+		strict     = flag.Bool("strict", false, "Exit with code 1 on warnings (partial failures/environment issues)")
+		showVer    = flag.Bool("version", false, "Print version and exit")
 	)
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "upall - update the tools installed on this machine\n\n")
@@ -60,6 +61,7 @@ func main() {
 		fmt.Fprintf(flag.CommandLine.Output(), "  upall --only winget,scoop Run only selected updaters\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "  upall --exclude winget    Skip selected updaters\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "  upall --strict            Treat warnings as failures\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "  upall --full-output       Show full untruncated output from every updater\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "  upall autostart install   Run upall automatically at login\n")
 		if experimentalBuild {
 			fmt.Fprintf(flag.CommandLine.Output(), "  upall executables --check Preview updates for stand-alone Windows apps (experimental)\n")
@@ -112,13 +114,29 @@ func main() {
 	var results []runner.Result
 	if *parallel {
 		results = runParallel(ctx, detected, *timeout, *dryRun)
+		if *fullOutput {
+			for i, r := range results {
+				fmt.Printf("\n--- [%d/%d] %s (%s) ---\n", i+1, len(results), r.Name, r.Status())
+				switch {
+				case strings.TrimSpace(r.Output) != "":
+					printIndented(r.Output, 0, true)
+				case r.Err != nil:
+					printIndented(r.Err.Error(), 0, true)
+				case r.Warning != "":
+					printIndented(r.Warning, 0, true)
+				default:
+					fmt.Println("(no output)")
+				}
+			}
+		}
 	} else {
-		results = runSequential(ctx, detected, *timeout, *dryRun, *verbose, color)
+		results = runSequential(ctx, detected, *timeout, *dryRun, *verbose, *fullOutput, color)
 	}
 
 	// Summary
 	fmt.Println()
-	printSummary(results, color, *verbose)
+	// Full outputs were already printed inline; skip the summary's duplicate dump.
+	printSummary(results, color, *verbose && !*fullOutput)
 
 	// Exit code
 	failed := 0
@@ -293,7 +311,7 @@ func printAutostartUsage() {
 	fmt.Println("  upall autostart install -- --only scoop,npm-global")
 }
 
-func runSequential(ctx context.Context, detected []updaters.Updater, timeout time.Duration, dryRun bool, verbose bool, color bool) []runner.Result {
+func runSequential(ctx context.Context, detected []updaters.Updater, timeout time.Duration, dryRun bool, verbose bool, fullOutput bool, color bool) []runner.Result {
 	results := make([]runner.Result, 0, len(detected))
 	for i, u := range detected {
 		prefix := fmt.Sprintf("[%d/%d]", i+1, len(detected))
@@ -312,20 +330,23 @@ func runSequential(ctx context.Context, detected []updaters.Updater, timeout tim
 		case res.Warning != "":
 			fmt.Printf("      %s %s\n", yellow(color, "WARN"), dim(color, fmt.Sprintf("(%s)", res.Duration.Round(time.Millisecond))))
 			fmt.Printf("      %s\n", yellow(color, res.Warning))
-			if verbose && strings.TrimSpace(res.Output) != "" {
-				printIndented(res.Output, 6)
+			if (verbose || fullOutput) && strings.TrimSpace(res.Output) != "" {
+				printIndented(res.Output, 6, fullOutput)
 			}
 		case res.Err != nil:
 			fmt.Printf("      %s %s\n", red(color, "FAILED"), dim(color, fmt.Sprintf("(%s)", res.Duration.Round(time.Millisecond))))
 			if msg := strings.TrimSpace(res.Output); msg != "" {
-				printIndented(msg, 6)
+				printIndented(msg, 6, fullOutput)
 			} else {
-				printIndented(res.Err.Error(), 6)
+				printIndented(res.Err.Error(), 6, fullOutput)
 			}
 		case res.Skipped:
 			fmt.Printf("      %s\n", yellow(color, "skipped"))
 		default:
 			fmt.Printf("      %s %s\n", green(color, "ok"), dim(color, fmt.Sprintf("(%s)", res.Duration.Round(time.Millisecond))))
+			if (verbose || fullOutput) && strings.TrimSpace(res.Output) != "" {
+				printIndented(res.Output, 6, fullOutput)
+			}
 		}
 		// Check for cancellation.
 		if ctx.Err() != nil {
@@ -489,11 +510,11 @@ func printSummary(results []runner.Result, color bool, verbose bool) {
 	}
 }
 
-func printIndented(s string, spaces int) {
+func printIndented(s string, spaces int, full bool) {
 	pad := strings.Repeat(" ", spaces)
 	lines := strings.Split(s, "\n")
 	max := 40
-	if len(lines) > max {
+	if !full && len(lines) > max {
 		// show head + tail
 		head := lines[:20]
 		tail := lines[len(lines)-15:]

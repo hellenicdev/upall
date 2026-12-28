@@ -79,6 +79,7 @@ upall --only brew,npm-global
 upall --exclude winget
 upall --timeout 30m        # per-updater timeout (default: 20m)
 upall --verbose            # print output from successful updaters too
+upall --full-output        # print full, untruncated output from every updater
 upall --strict             # treat warnings as failures (for CI)
 upall --parallel           # run updaters in parallel (experimental)
 upall --version
